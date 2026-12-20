@@ -21,6 +21,7 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 ## State
 
 - Plays a file given on the command line; Space pauses and plays.
-- Pictures that are not 8-bit 4:2:0 are converted on the CPU first; decoding is not yet done by the graphics card.
+- The graphics card decodes when it has the codec (Direct3D 11, VA-API); the picture still passes through memory on its way back to the
+  GPU. Pictures that are not 8-bit 4:2:0 are converted on the CPU first.
 - No controls on the picture yet: they are being read from AVKit before they are drawn.
 - No seeking, no subtitles, no rotation from the file's metadata, no HDR tone mapping, no sound on Linux.

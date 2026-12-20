@@ -6,6 +6,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -52,11 +53,13 @@ public:
         room_.notify_all();
         if (thread_.joinable()) thread_.join();
         if (scratch_ != nullptr) av_frame_free(&scratch_);
+        if (fetched_ != nullptr) av_frame_free(&fetched_);
         if (scale_ != nullptr) sws_freeContext(scale_);
         if (resample_ != nullptr) swr_free(&resample_);
         if (video_ != nullptr) avcodec_free_context(&video_);
         if (sound_ != nullptr) avcodec_free_context(&sound_);
         if (file_ != nullptr) avformat_close_input(&file_);
+        if (card_ != nullptr) av_buffer_unref(&card_);
     }
 
     bool Start(const std::filesystem::path& path, std::string* error) {
@@ -155,12 +158,39 @@ private:
         }
         made->pkt_timebase = stream->time_base;
         made->thread_count = 0;   // as many as the machine has
+        if (kind == AVMEDIA_TYPE_VIDEO) UseCard(codec, made);
         if (avcodec_open2(made, codec, nullptr) < 0) {
             avcodec_free_context(&made);
             return -1;
         }
         *context = made;
         return index;
+    }
+
+    // The graphics card decodes when it has this codec (Direct3D 11 on Windows, VA-API elsewhere); the decoder falls back to the CPU
+    // by itself for a stream the card refuses.
+    void UseCard(const AVCodec* codec, AVCodecContext* context) {
+#ifdef _WIN32
+        constexpr AVHWDeviceType kind = AV_HWDEVICE_TYPE_D3D11VA;
+#else
+        constexpr AVHWDeviceType kind = AV_HWDEVICE_TYPE_VAAPI;
+#endif
+        for (int i = 0;; ++i) {
+            const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
+            if (config == nullptr) return;
+            if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) == 0 || config->device_type != kind) continue;
+            if (av_hwdevice_ctx_create(&card_, kind, nullptr, nullptr, 0) < 0) return;
+            cardFormat_ = config->pix_fmt;
+            context->hw_device_ctx = av_buffer_ref(card_);
+            context->opaque = this;
+            context->get_format = [](AVCodecContext* c, const AVPixelFormat* offered) {
+                const AVPixelFormat wanted = static_cast<Film*>(c->opaque)->cardFormat_;
+                for (const AVPixelFormat* f = offered; *f != AV_PIX_FMT_NONE; ++f)
+                    if (*f == wanted) return wanted;
+                return avcodec_default_get_format(c, offered);
+            };
+            return;
+        }
     }
 
     // The frames of sound that wait. Under the mutex.
@@ -273,7 +303,16 @@ private:
         return scratch_;
     }
 
-    void TakePicture(const AVFrame* frame) {
+    void TakePicture(const AVFrame* decoded) {
+        // A picture the card decoded is brought to memory in the card's own layout (NV12 for 8 bits): the planes go back up to the GPU
+        // from there, a round trip a shared texture would spare.
+        const AVFrame* frame = decoded;
+        if (decoded->format == cardFormat_ && cardFormat_ != AV_PIX_FMT_NONE) {
+            if (fetched_ == nullptr) fetched_ = av_frame_alloc();
+            av_frame_unref(fetched_);
+            if (av_hwframe_transfer_data(fetched_, decoded, 0) < 0 || av_frame_copy_props(fetched_, decoded) < 0) return;
+            frame = fetched_;
+        }
         const AVPixelFormat format = static_cast<AVPixelFormat>(frame->format);
         const AVPixFmtDescriptor* layout = av_pix_fmt_desc_get(format);
         if (layout == nullptr || frame->width <= 0 || frame->height <= 0) return;
@@ -342,6 +381,9 @@ private:
     SwsContext* scale_ = nullptr;
     SwrContext* resample_ = nullptr;
     AVFrame* scratch_ = nullptr;
+    AVFrame* fetched_ = nullptr;
+    AVBufferRef* card_ = nullptr;
+    AVPixelFormat cardFormat_ = AV_PIX_FMT_NONE;
     int videoIndex_ = -1, soundIndex_ = -1;
     int displayWidth_ = 0, displayHeight_ = 0;
     double start_ = 0.0, duration_ = 0.0;
