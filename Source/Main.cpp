@@ -3,6 +3,7 @@
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Media/Media.h"
+#include "Pace.h"
 #include "Video/VideoLayer.h"
 
 #include <Glassier/Components/LayerParts.h>
@@ -14,8 +15,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -74,11 +79,10 @@ int Run(int argc, char** argv) {
         Components::ArrangeSublayers(parent, order);
         return true;
     };
-    content.moving = [media] { return !media->Paused() && !media->Ended(); };
     content.key = [media](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers) {
         if (key != Runtime::Key::Space) return false;
         if (phase == Runtime::KeyPhase::Down) media->SetPaused(!media->Paused());
-        return true;
+        return true;   // the frame this asks for shows the state; the pacing thread sees the change at its next look
     };
     content.released = [video] { video->Release(); };
 
@@ -87,7 +91,39 @@ int Run(int argc, char** argv) {
     options.pictureContent = true;
     options.activates = !arguments.Has("--no-activate");
     if (arguments.Has("--dark") || arguments.Has("--light")) options.theme = arguments.Theme();
+    // The window draws when a picture is due, not at every refresh of the display: a thread rests until the next picture's time and
+    // asks for one frame then.
+    struct Pacing {
+        std::mutex mutex;
+        Platform::WindowHost* host = nullptr;
+        std::atomic<bool> stop{false};
+    };
+    const auto pacing = std::make_shared<Pacing>();
+    options.hosted = [pacing](Platform::WindowHost* host) {
+        std::lock_guard<std::mutex> lock(pacing->mutex);
+        pacing->host = host;
+    };
+    std::thread pacer([pacing, media] {
+        constexpr double kLook = 0.02;   // how often a paused or starved film is looked at again
+        while (!pacing->stop) {
+            const std::optional<double> due = media->UntilNextPicture();
+            if (!due) {
+                Player::Rest(kLook);
+                continue;
+            }
+            Player::Rest(std::min(*due, kLook));
+            if (*due > kLook) continue;
+            {
+                std::lock_guard<std::mutex> lock(pacing->mutex);
+                if (pacing->host != nullptr) pacing->host->RequestFrame();
+            }
+            // The frame takes the picture; until it has, the same one would be due again at once.
+            Player::Rest(0.002);
+        }
+    });
     const int code = App::RunWindow(resources, options, std::move(content), &error);
+    pacing->stop = true;
+    pacer.join();
     if (code != 0) App::ReportFailure("Player", error);
     if (arguments.Has("--timing")) Timing::PrintTable(stderr);
     return code;

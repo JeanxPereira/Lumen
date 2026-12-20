@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,9 @@ public:
     virtual double Position() const = 0;
     // The picture for now: the latest whose time has come. Null before the first one is decoded.
     virtual std::shared_ptr<const VideoFrame> Frame() = 0;
+    // How long until a picture other than the one Frame gave last is due: 0 when one is due now, none when no picture waits (the
+    // decoding has not reached it, the film is paused, or it is over).
+    virtual std::optional<double> UntilNextPicture() const = 0;
     // Why the sound has no way out; empty when it has one, or the file has no sound.
     virtual const std::string& AudioFailure() const = 0;
 };

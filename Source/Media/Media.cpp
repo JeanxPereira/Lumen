@@ -128,6 +128,13 @@ public:
         return shown_;
     }
 
+    std::optional<double> UntilNextPicture() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (paused_ || pictures_.empty()) return std::nullopt;
+        if (!shown_) return 0.0;
+        return std::max(0.0, pictures_.front()->seconds - const_cast<Film*>(this)->Clock());
+    }
+
 private:
     static bool Fail(std::string* error, std::string what) {
         if (error != nullptr) *error = std::move(what);
