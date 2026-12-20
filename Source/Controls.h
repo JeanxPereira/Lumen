@@ -1,0 +1,201 @@
+#pragma once
+
+// The player's controls: Glassier's player controls (Components/PlayerControls.h) over the film, moved by the pointer and the keys.
+
+#include "Media/Media.h"
+
+#include <Glassier/Asset/Locations.h>
+#include <Glassier/Components/ControlParts.h>
+#include <Glassier/Components/PlayerControls.h>
+#include <Glassier/Components/ProgressIndicator.h>
+#include <Glassier/Platform/WindowHost.h>
+#include <Glassier/Platform/WindowRenderer.h>
+#include <Glassier/Runtime/Input.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace Player {
+
+class Controls {
+public:
+    Controls(std::shared_ptr<Media> media, std::filesystem::path assets) : media_(std::move(media)), assets_(std::move(assets)) {}
+
+    // The controls' layer for a body, as they are now.
+    Glassier::Render::Layer* Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, std::string* error) {
+        using namespace Glassier;
+        if (!layers_) {
+            layers_ = std::make_unique<Components::ControlLayers>();
+            if (!layers_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return nullptr;
+            measure_ = Components::MakeSystemLabelMeasure(Asset::SystemFont(assets_), error, assets_);
+            if (!measure_) return nullptr;
+        }
+        const double now = Now();
+        visibility_.Advance(now);
+        Follow(now);
+        body_ = body;
+        const Components::PlayerControlsScene scene = Components::MakePlayerControls(Model(now), body, scale, measure_.get());
+        layout_ = scene.layout;
+        layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
+        return &layers_->Root();
+    }
+    void Release() { layers_.reset(), measure_.reset(); }
+    // The controls held shown, for a check with no pointer.
+    void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
+
+    // True when a frame is wanted.
+    bool Pointer(const Glassier::Platform::PointerEvent& event) {
+        using Type = Glassier::Platform::PointerEvent::Type;
+        const double now = Now();
+        const Glassier::Point at = event.position;
+        if (event.type == Type::Leave || event.type == Type::Cancel) {
+            if (event.type == Type::Cancel) EndPress(at, false);
+            visibility_.PointerExited();
+            visibility_.SetPointerOverControls(held_);
+            return true;
+        }
+        const bool was = visibility_.Shown();
+        visibility_.PointerMoved(now);
+        visibility_.SetPointerOverControls(held_ || Over(at));
+        if (event.type == Type::Down && event.button == 0 && was) {
+            if (layout_.barShown && (In(layout_.knob, at) || In(layout_.scrubber, at))) {
+                // On the knob it is held where it was caught; elsewhere on the bar it comes to the pointer by its middle.
+                const bool caught = In(layout_.knob, at);
+                press_ = Press::Knob, grab_ = caught ? at.x - layout_.knob.x : layout_.knob.width * 0.5;
+                resume_ = !media_->Paused();
+                media_->SetPaused(true);   // the film waits while the scrubber is held
+                scrub_ = caught ? Value() : Glassier::Components::PlayerScrubberValue(layout_.scrubber, at.x, grab_);
+                if (!caught) media_->Seek(*scrub_ * media_->Duration());
+                visibility_.SetScrubbing(true);
+                fadeFrom_ = Transport(now), fadeTo_ = 0.0, fadeAt_ = now;
+            } else if (InCircle(layout_.play, at)) {
+                press_ = Press::Play;
+            } else if (layout_.transport.skips && InCircle(layout_.skipBack, at)) {
+                press_ = Press::Back;
+            } else if (layout_.transport.skips && InCircle(layout_.skipForward, at)) {
+                press_ = Press::Forward;
+            }
+        } else if (event.type == Type::Move && press_ == Press::Knob) {
+            scrub_ = Glassier::Components::PlayerScrubberValue(layout_.scrubber, at.x, grab_);
+            media_->Seek(*scrub_ * media_->Duration());
+        } else if (event.type == Type::Up && event.button == 0) {
+            EndPress(at, true);
+        }
+        return true;
+    }
+
+    // True when the key was taken.
+    bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) {
+        using Glassier::Runtime::Key;
+        const bool down = phase == Glassier::Runtime::KeyPhase::Down;
+        const bool optionAlone = modifiers.option && !modifiers.shift && !modifiers.control;
+        switch (key) {
+        case Key::Space:
+            if (down) media_->SetPaused(!media_->Paused());
+            return true;
+        case Key::Home:
+            if (down) media_->Seek(0.0);
+            return true;
+        case Key::End:
+            if (down) media_->Seek(media_->Duration());
+            return true;
+        case Key::Left:
+        case Key::Right:
+            // Option alone: the film's start or end. The frame's step and the scan are not written.
+            if (down && optionAlone) media_->Seek(key == Key::Left ? 0.0 : media_->Duration());
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // Whether the controls still move, and when they next change without an event.
+    bool Moving() const {
+        const double now = Now();
+        return now - fadeAt_ < Glassier::Components::PlayerScrubFadeDuration || now - shownAt_ < Glassier::Components::PlayerControlsFadeDuration ||
+               shown_ != visibility_.Shown();
+    }
+    std::optional<double> Wake() const {
+        if (const std::optional<double> deadline = visibility_.Deadline()) return std::max(*deadline - Now(), 0.0);
+        return std::nullopt;
+    }
+
+private:
+    enum class Press { None, Play, Back, Forward, Knob };
+
+    static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    static bool In(const Glassier::Rect& r, Glassier::Point p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
+    static bool InCircle(const Glassier::Rect& r, Glassier::Point p) {
+        const double dx = p.x - (r.x + r.width * 0.5), dy = p.y - (r.y + r.height * 0.5);
+        return r.width > 0.0 && dx * dx + dy * dy <= r.width * r.width * 0.25;
+    }
+    bool Over(Glassier::Point p) const {
+        return (layout_.barShown && In(layout_.bar, p)) || InCircle(layout_.play, p) || InCircle(layout_.skipBack, p) || InCircle(layout_.skipForward, p);
+    }
+    double Value() const {
+        const double duration = media_->Duration();
+        return duration > 0.0 ? std::clamp(media_->Position() / duration, 0.0, 1.0) : 0.0;
+    }
+    double Transport(double now) const {
+        const double t = Glassier::Components::TimingFunctionAt(Glassier::Components::EaseInEaseOutPoints, now - fadeAt_, Glassier::Components::PlayerScrubFadeDuration);
+        return fadeFrom_ + (fadeTo_ - fadeFrom_) * std::clamp(t, 0.0, 1.0);
+    }
+    // The whole's fade starts when the visibility changes, from where the last one had come.
+    void Follow(double now) {
+        if (shown_ == visibility_.Shown()) return;
+        opacityFrom_ = Opacity(now);
+        shown_ = visibility_.Shown(), shownAt_ = now;
+    }
+    double Opacity(double now) const {
+        const double t = std::clamp((now - shownAt_) / Glassier::Components::PlayerControlsFadeDuration, 0.0, 1.0);
+        return opacityFrom_ + ((shown_ ? 1.0 : 0.0) - opacityFrom_) * t;
+    }
+    Glassier::Components::PlayerControlsModel Model(double now) const {
+        Glassier::Components::PlayerControlsModel model;
+        model.playing = press_ == Press::Knob ? resume_ : !media_->Paused();
+        model.seekable = media_->Duration() > 0.0;
+        model.value = scrub_ ? *scrub_ : Value();
+        model.length = media_->Duration();
+        model.opacity = Opacity(now);
+        model.transport = Transport(now);
+        return model;
+    }
+    void EndPress(Glassier::Point at, bool act) {
+        const Press press = std::exchange(press_, Press::None);
+        if (press == Press::Knob) {
+            media_->SetPaused(!resume_);
+            scrub_.reset();
+            visibility_.SetScrubbing(false);
+            const double now = Now();
+            fadeFrom_ = Transport(now), fadeTo_ = 1.0, fadeAt_ = now;
+        } else if (act && press == Press::Play && InCircle(layout_.play, at)) {
+            media_->SetPaused(!media_->Paused());
+        } else if (act && press == Press::Back && InCircle(layout_.skipBack, at)) {
+            media_->Seek(media_->Position() - Glassier::Components::PlayerSkipSeconds);
+        } else if (act && press == Press::Forward && InCircle(layout_.skipForward, at)) {
+            media_->Seek(media_->Position() + Glassier::Components::PlayerSkipSeconds);
+        }
+    }
+
+    std::shared_ptr<Media> media_;
+    std::filesystem::path assets_;
+    std::unique_ptr<Glassier::Components::ControlLayers> layers_;
+    Glassier::Components::PlayerControlsVisibility visibility_;
+    Glassier::Components::PlayerControlsLayout layout_;
+    Glassier::Size body_;
+    Press press_ = Press::None;
+    double grab_ = 0.0;
+    bool resume_ = false, held_ = false;
+    std::optional<double> scrub_;
+    double fadeFrom_ = 1.0, fadeTo_ = 1.0, fadeAt_ = -1e9;
+    std::unique_ptr<Glassier::Components::LabelMeasure> measure_;
+    bool shown_ = false;
+    double shownAt_ = -1e9, opacityFrom_ = 0.0;
+};
+
+} // namespace Player

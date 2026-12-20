@@ -60,6 +60,9 @@ public:
 
     virtual void SetPaused(bool paused) = 0;
     virtual bool Paused() const = 0;
+    // The playing goes on from `seconds` after the file's start (held inside the file's length): the picture there shows at once, paused
+    // or not.
+    virtual void Seek(double seconds) = 0;
     // Everything was read, shown and heard.
     virtual bool Ended() const = 0;
     // Where the playing is, in seconds from the file's start.

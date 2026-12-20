@@ -1,7 +1,8 @@
-// A film in a Glassier window: Player <file>. Space pauses and plays. --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --capture <png> writes the
+// A film in a Glassier window: Player <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
+#include "Controls.h"
 #include "Media/Media.h"
 #include "Pace.h"
 #include "Video/VideoLayer.h"
@@ -61,10 +62,12 @@ int Run(int argc, char** argv) {
 
     const auto video = std::make_shared<Player::VideoLayer>();
     const auto black = std::make_shared<Render::Layer>();
+    const auto controls = std::make_shared<Player::Controls>(media, resources);
+    if (arguments.Has("--controls")) controls->Hold();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
     const auto frames = std::make_shared<int>(0);
-    content.layers = [media, video, black, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance, std::string* why) {
+    content.layers = [media, video, black, controls, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance, std::string* why) {
         if (capture && ++*frames == 100) {
             Image drawn;
             std::string failure;
@@ -77,16 +80,17 @@ int Run(int argc, char** argv) {
         media->Begin(Player::CardDeviceOf(renderer));
         const Size shown = video->Fit(body, {static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())});
         if (!video->Show(renderer, media->Frame(), {shown.width * scale, shown.height * scale}, why)) return false;
-        Render::Layer* const order[] = {black.get(), &video->Root()};
+        Render::Layer* const over = controls->Update(renderer, body, scale, why);
+        if (over == nullptr) return false;
+        Render::Layer* const order[] = {black.get(), &video->Root(), over};
         Components::ArrangeSublayers(parent, order);
         return true;
     };
-    content.key = [media](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers) {
-        if (key != Runtime::Key::Space) return false;
-        if (phase == Runtime::KeyPhase::Down) media->SetPaused(!media->Paused());
-        return true;   // the frame this asks for shows the state; the pacing thread sees the change at its next look
-    };
-    content.released = [video] { video->Release(); };
+    content.key = [controls](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) { return controls->Key(key, phase, modifiers); };
+    content.pointer = [controls](const Platform::PointerEvent& event) { return controls->Pointer(event); };
+    content.moving = [controls] { return controls->Moving(); };
+    content.wake = [controls] { return controls->Wake(); };
+    content.released = [video, controls] { controls->Release(), video->Release(); };
 
     App::WindowOptions options;
     options.body = BodyFor(*media);

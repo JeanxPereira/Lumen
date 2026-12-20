@@ -23,6 +23,7 @@ extern "C" {
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 namespace Player {
 
@@ -125,6 +126,14 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return paused_;
     }
+    void Seek(double seconds) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const double most = duration_ > 0.0 ? duration_ : seconds;
+            seek_ = start_ + std::clamp(seconds, 0.0, std::max(0.0, most));
+        }
+        room_.notify_all();
+    }
     bool Ended() const override {
         std::lock_guard<std::mutex> lock(mutex_);
         return done_ && pictures_.empty() && Sound() == 0;
@@ -138,9 +147,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         const double clock = Clock();
         while (pictures_.size() >= 2 && pictures_[1]->seconds <= clock) pictures_.pop_front();
-        if (!pictures_.empty() && (pictures_.front()->seconds <= clock || !shown_)) {
+        if (!pictures_.empty() && (pictures_.front()->seconds <= clock || !shown_ || fresh_)) {
             shown_ = pictures_.front();
             pictures_.pop_front();
+            fresh_ = false;
         }
         room_.notify_all();
         return shown_;
@@ -148,8 +158,9 @@ public:
 
     std::optional<double> UntilNextPicture() const override {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (paused_ || pictures_.empty()) return std::nullopt;
-        if (!shown_) return 0.0;
+        if (pictures_.empty()) return std::nullopt;
+        if (!shown_ || fresh_) return 0.0;
+        if (paused_) return std::nullopt;
         return std::max(0.0, pictures_.front()->seconds - const_cast<Film*>(this)->Clock());
     }
 
@@ -222,7 +233,7 @@ private:
             // By the device's play head from the first sound's time; when the sound is over, the steady clock goes on from there.
             const bool over = done_ && Sound() == 0;
             if (!over) {
-                if (soundStart_) clock_ = std::max(clock_, *soundStart_ + audio_->Heard());
+                if (soundStart_) clock_ = std::max(clock_, *soundStart_ + audio_->Heard() - heardAtStart_);
                 clockAt_ = now;
                 return clock_;
             }
@@ -264,17 +275,28 @@ private:
     void Read() {
         AVPacket* packet = av_packet_alloc();
         AVFrame* frame = av_frame_alloc();
+        bool over = false;   // the file's end was read: the thread waits for a seek
         for (;;) {
+            std::optional<double> seek;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                room_.wait_for(lock, std::chrono::milliseconds(10), [this] { return stop_ || !Full(); });
+                room_.wait_for(lock, std::chrono::milliseconds(10), [&] { return stop_ || seek_ || (!over && !Full()); });
                 if (stop_) break;
-                if (Full()) continue;
+                seek = std::exchange(seek_, std::nullopt);
+                if (!seek && (over || Full())) continue;
+            }
+            if (seek) {
+                Jump(*seek);
+                over = false;
+                continue;
             }
             if (av_read_frame(file_, packet) < 0) {
                 if (video_ != nullptr) Decode(video_, nullptr, frame, true);
                 if (sound_ != nullptr) Decode(sound_, nullptr, frame, false);
-                break;
+                over = true;
+                std::lock_guard<std::mutex> lock(mutex_);
+                done_ = true;
+                continue;
             }
             if (packet->stream_index == videoIndex_) Decode(video_, packet, frame, true);
             else if (packet->stream_index == soundIndex_) Decode(sound_, packet, frame, false);
@@ -284,6 +306,24 @@ private:
         av_packet_free(&packet);
         std::lock_guard<std::mutex> lock(mutex_);
         done_ = true;
+    }
+
+    // The decoding thread's: the file read again from the key picture at or before `to` (the file's time), what waited dropped, the
+    // clock set there. Pictures and sound before `to` are decoded and not kept.
+    void Jump(double to) {
+        av_seek_frame(file_, -1, static_cast<std::int64_t>(to * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
+        if (video_ != nullptr) avcodec_flush_buffers(video_);
+        if (sound_ != nullptr) avcodec_flush_buffers(sound_);
+        if (resample_ != nullptr) swr_free(&resample_);
+        from_ = to;
+        lastPicture_ = to;
+        std::lock_guard<std::mutex> lock(mutex_);
+        pictures_.clear();
+        ring_.clear(), ringRead_ = 0;
+        soundStart_.reset();
+        if (audio_) heardAtStart_ = audio_->Heard();
+        clock_ = to, clockAt_ = Now();
+        anchored_ = true, done_ = false, fresh_ = true;
     }
 
     void Decode(AVCodecContext* context, const AVPacket* packet, AVFrame* frame, bool picture) {
@@ -381,6 +421,7 @@ private:
     void Queue(const AVFrame* frame, std::shared_ptr<VideoFrame> picture) {
         picture->seconds = lastPicture_ = SecondsOf(frame, videoIndex_, lastPicture_ + pictureStep_);
         if (frame->duration > 0) pictureStep_ = static_cast<double>(frame->duration) * av_q2d(file_->streams[videoIndex_]->time_base);
+        if (picture->seconds + pictureStep_ <= from_) return;   // before the place a seek asked for
         std::lock_guard<std::mutex> lock(mutex_);
         pictures_.push_back(std::move(picture));
     }
@@ -425,8 +466,10 @@ private:
         std::uint8_t* out = reinterpret_cast<std::uint8_t*>(mixed_.data());
         const int made = swr_convert(resample_, &out, room, const_cast<const std::uint8_t**>(frame->extended_data), frame->nb_samples);
         if (made <= 0) return;
+        const double at = SecondsOf(frame, soundIndex_, start_);
+        if (at + static_cast<double>(frame->nb_samples) / std::max(frame->sample_rate, 1) <= from_) return;   // before the place a seek asked for
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!soundStart_) soundStart_ = SecondsOf(frame, soundIndex_, start_);
+        if (!soundStart_) soundStart_ = at;
         ring_.insert(ring_.end(), mixed_.begin(), mixed_.begin() + static_cast<std::ptrdiff_t>(made) * Audio::kChannels);
     }
 
@@ -444,6 +487,7 @@ private:
     int displayWidth_ = 0, displayHeight_ = 0;
     double start_ = 0.0, duration_ = 0.0;
     double lastPicture_ = 0.0, pictureStep_ = 0.0;   // the decoding thread's
+    double from_ = -1e300;                           // the decoding thread's: what a seek asked for
     std::vector<float> mixed_;                        // the decoding thread's
     std::unique_ptr<Audio> audio_;
     std::string audioFailure_;
@@ -457,7 +501,10 @@ private:
     std::size_t ringRead_ = 0;
     std::optional<double> soundStart_;
     double clock_ = 0.0, clockAt_ = 0.0;
+    std::optional<double> seek_;
+    double heardAtStart_ = 0.0;   // the output's count when the sound now playing began
     bool anchored_ = false, paused_ = false, done_ = false, stop_ = false;
+    bool fresh_ = false;          // a seek's first picture shows whatever the clock says
 };
 
 } // namespace
