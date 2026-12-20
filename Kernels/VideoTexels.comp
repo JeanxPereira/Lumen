@@ -1,0 +1,59 @@
+// A decoded picture's Y'CbCr planes as a surface's BGRA8 texels (Player::VideoLayer through Render::Contents::Compute).
+//
+// Bindings (storage buffers): 0 the planes' bytes packed in words, the luma's rows first (width x height), then the chroma at
+// half the size each way: the Cb plane and the Cr plane, or one plane of Cb Cr pairs; 1 the texel words, one per pixel.
+//
+// Chroma is taken between its four nearest samples, placed as MPEG-2 and H.264 place it by default: over the even luma column, between
+// two luma rows.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Arguments
+{
+    uint width;        // the luma's
+    uint height;
+    uint chromaWidth;
+    uint chromaHeight;
+    uint interleaved;  // 1: one chroma plane of Cb Cr pairs (NV12)
+    uint matrix;       // 0 BT.601, 1 BT.709, 2 BT.2020 non-constant luminance
+    uint fullRange;    // 1: 0..255 in every plane; 0: 16..235 luma, 16..240 chroma
+} arguments;
+
+layout(std430, binding = 0) readonly buffer Planes { uint words[]; };
+layout(std430, binding = 1) writeonly buffer Texels { uint texels[]; };
+
+float Byte(uint i) { return float((words[i >> 2u] >> ((i & 3u) * 8u)) & 0xFFu); }
+
+vec2 Chroma(ivec2 at)
+{
+    const ivec2 c = clamp(at, ivec2(0), ivec2(int(arguments.chromaWidth) - 1, int(arguments.chromaHeight) - 1));
+    const uint base = arguments.width * arguments.height;
+    const uint i = uint(c.y) * arguments.chromaWidth + uint(c.x);
+    if (arguments.interleaved != 0u) return vec2(Byte(base + 2u * i), Byte(base + 2u * i + 1u));
+    return vec2(Byte(base + i), Byte(base + arguments.chromaWidth * arguments.chromaHeight + i));
+}
+
+void main()
+{
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= arguments.width || p.y >= arguments.height) return;
+    float y = Byte(p.y * arguments.width + p.x);
+    const vec2 where = vec2(float(p.x) * 0.5, float(p.y) * 0.5 - 0.25);
+    const ivec2 corner = ivec2(floor(where));
+    const vec2 t = where - vec2(corner);
+    vec2 c = mix(mix(Chroma(corner), Chroma(corner + ivec2(1, 0)), t.x), mix(Chroma(corner + ivec2(0, 1)), Chroma(corner + ivec2(1, 1)), t.x), t.y);
+    if (arguments.fullRange != 0u) {
+        y = y / 255.0;
+        c = (c - 128.0) / 255.0;
+    } else {
+        y = (y - 16.0) / 219.0;
+        c = (c - 128.0) / 224.0;
+    }
+    const vec2 k = arguments.matrix == 0u ? vec2(0.299, 0.114) : arguments.matrix == 1u ? vec2(0.2126, 0.0722) : vec2(0.2627, 0.0593);
+    const float r = y + 2.0 * (1.0 - k.x) * c.y;
+    const float b = y + 2.0 * (1.0 - k.y) * c.x;
+    const float g = (y - k.x * r - k.y * b) / (1.0 - k.x - k.y);
+    const uvec3 rgb = uvec3(round(clamp(vec3(r, g, b), 0.0, 1.0) * 255.0));
+    texels[p.y * arguments.width + p.x] = rgb.b | (rgb.g << 8u) | (rgb.r << 16u) | (255u << 24u);
+}

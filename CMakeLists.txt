@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(GlassierPlayer VERSION 0.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(WIN32)
+    add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# Glassier, the interface's library: its source tree beside this one unless GLASSIER_DIR names another.
+set(GLASSIER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Glassier" CACHE PATH "Glassier's source tree")
+if(NOT EXISTS "${GLASSIER_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "Glassier was not found at ${GLASSIER_DIR}: set GLASSIER_DIR to its source tree.")
+endif()
+add_subdirectory("${GLASSIER_DIR}" Glassier EXCLUDE_FROM_ALL)
+
+include(CMake/FFmpeg.cmake)
+
+add_executable(Player WIN32
+    Source/Main.cpp
+    Source/Media/Media.cpp
+    Source/Video/VideoLayer.cpp)
+if(WIN32)
+    target_sources(Player PRIVATE Source/Media/Audio_Win32.cpp Source/CommandLine_Win32.cpp)
+    # A program without a console keeps the portable main.
+    target_link_options(Player PRIVATE -Wl,/ENTRY:mainCRTStartup)
+else()
+    target_sources(Player PRIVATE Source/Media/Audio_Linux.cpp Source/CommandLine_Linux.cpp)
+endif()
+target_include_directories(Player PRIVATE Source)
+target_link_libraries(Player PRIVATE GlassierApp FFmpeg)
+# Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
+target_compile_definitions(Player PRIVATE PLAYER_ASSETS_HINT="${GLASSIER_DIR}/Assets")
+glassier_target_warnings(Player)
+glassier_kernels(Player SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER PlayerKernels.h NAMESPACE Player::Kernels)
+ffmpeg_copy_runtime(Player)
