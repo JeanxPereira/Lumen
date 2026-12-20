@@ -40,8 +40,15 @@ Render::KernelId Kernel() {
 
 } // namespace
 
-bool VideoLayer::Show(Render::Context& context, const std::shared_ptr<const VideoFrame>& frame, std::string* error) {
-    if (!frame || frame == shown_) return true;
+bool VideoLayer::Show(Platform::WindowRenderer& renderer, const std::shared_ptr<const VideoFrame>& frame, Size pixels, std::string* error) {
+    if (!frame) return true;
+    if (frame->card) {
+        if (!ShowCard(renderer, *frame, pixels, error)) return false;
+        shown_ = frame;
+        return true;
+    }
+    if (frame == shown_) return true;
+    Render::Context& context = renderer.Context();
     if (!contents_) contents_ = Render::Contents::Create(context), kernel_ = Kernel();
     const Arguments arguments{static_cast<std::uint32_t>(frame->width),       static_cast<std::uint32_t>(frame->height),
                               static_cast<std::uint32_t>(frame->chromaWidth), static_cast<std::uint32_t>(frame->chromaHeight),
@@ -56,15 +63,17 @@ bool VideoLayer::Show(Render::Context& context, const std::shared_ptr<const Vide
     return true;
 }
 
-void VideoLayer::Fit(Size body, Size display) {
-    if (display.width <= 0.0 || display.height <= 0.0) return;
+Size VideoLayer::Fit(Size body, Size display) {
+    if (display.width <= 0.0 || display.height <= 0.0) return {};
     const double k = std::min(body.width / display.width, body.height / display.height);
     const Size size{display.width * k, display.height * k};
     Components::SetLayerFrame(layer_, {(body.width - size.width) * 0.5, (body.height - size.height) * 0.5, size.width, size.height});
+    return size;
 }
 
 void VideoLayer::Release() {
     layer_.SetContents(nullptr, 0, 0);
+    ReleaseCard();
     contents_.reset();
     shown_.reset();
 }

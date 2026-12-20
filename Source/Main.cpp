@@ -64,7 +64,7 @@ int Run(int argc, char** argv) {
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
     const auto frames = std::make_shared<int>(0);
-    content.layers = [media, video, black, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double, Appearance, std::string* why) {
+    content.layers = [media, video, black, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance, std::string* why) {
         if (capture && ++*frames == 100) {
             Image drawn;
             std::string failure;
@@ -73,8 +73,10 @@ int Run(int argc, char** argv) {
         }
         black->SetBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
         Components::SetLayerFrame(*black, {0.0, 0.0, body.width, body.height});
-        if (!video->Show(renderer.Context(), media->Frame(), why)) return false;
-        video->Fit(body, {static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())});
+        // The decoding starts with the window, on its device when the card can decode there.
+        media->Begin(Player::CardDeviceOf(renderer));
+        const Size shown = video->Fit(body, {static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())});
+        if (!video->Show(renderer, media->Frame(), {shown.width * scale, shown.height * scale}, why)) return false;
         Render::Layer* const order[] = {black.get(), &video->Root()};
         Components::ArrangeSublayers(parent, order);
         return true;

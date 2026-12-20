@@ -21,7 +21,9 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 ## State
 
 - Plays a file given on the command line; Space pauses and plays.
-- The graphics card decodes when it has the codec (Direct3D 11, VA-API); the picture still passes through memory on its way back to the
-  GPU. Pictures that are not 8-bit 4:2:0 are converted on the CPU first.
+- The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
+  video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and
+  nothing passes through memory. On Linux (VA-API) and for a codec the card lacks, the picture goes up from memory and a compute
+  kernel converts it; pictures that are not 8-bit 4:2:0 are converted on the CPU first there.
 - No controls on the picture yet: they are being read from AVKit before they are drawn.
 - No seeking, no subtitles, no rotation from the file's metadata, no HDR tone mapping, no sound on Linux.

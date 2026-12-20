@@ -1,6 +1,7 @@
 #include "Media/Media.h"
 
 #include "Media/Audio.h"
+#include "Media/Card.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -41,6 +42,9 @@ constexpr double kSoundAhead = 0.5;
 // One stream far ahead of the other in the file: the reading goes on past the amounts above, up to these.
 constexpr std::size_t kPicturesMost = 64;
 constexpr double kSoundMost = 8.0;
+// Pictures that stay on the card come from the decoder's own pool: so many more than it needs are asked of it, and never more wait.
+constexpr int kCardPictures = 16;
+constexpr std::size_t kCardPicturesMost = 12;
 
 class Film final : public Media {
 public:
@@ -68,14 +72,17 @@ public:
         if (code < 0) return Fail(error, Failure("the file did not open", code));
         code = avformat_find_stream_info(file_, nullptr);
         if (code < 0) return Fail(error, Failure("the file's streams were not found", code));
-        videoIndex_ = OpenStream(AVMEDIA_TYPE_VIDEO, &video_);
-        soundIndex_ = OpenStream(AVMEDIA_TYPE_AUDIO, &sound_);
+        // The picture's decoder is opened at Begin, when the window's device is known.
+        const AVCodec* pictures = nullptr;
+        videoIndex_ = av_find_best_stream(file_, AVMEDIA_TYPE_VIDEO, -1, -1, &pictures, 0);
+        if (pictures == nullptr) videoIndex_ = -1;
+        soundIndex_ = OpenStream(AVMEDIA_TYPE_AUDIO, &sound_, {});
         if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, "Media: the file has neither a picture nor a sound that can be decoded");
         if (videoIndex_ >= 0) {
             AVStream* stream = file_->streams[videoIndex_];
             const AVRational shape = av_guess_sample_aspect_ratio(file_, stream, nullptr);
-            displayWidth_ = video_->width, displayHeight_ = video_->height;
-            if (shape.num > 0 && shape.den > 0) displayWidth_ = static_cast<int>(std::lround(video_->width * av_q2d(shape)));
+            displayWidth_ = stream->codecpar->width, displayHeight_ = stream->codecpar->height;
+            if (shape.num > 0 && shape.den > 0) displayWidth_ = static_cast<int>(std::lround(displayWidth_ * av_q2d(shape)));
         }
         if (file_->start_time != AV_NOPTS_VALUE) start_ = static_cast<double>(file_->start_time) / AV_TIME_BASE;
         if (file_->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(file_->duration) / AV_TIME_BASE;
@@ -90,8 +97,16 @@ public:
                 if (videoIndex_ < 0) return Fail(error, audioFailure_);
             }
         }
-        thread_ = std::thread([this] { Read(); });
         return true;
+    }
+
+    void Begin(const CardDevice& device) override {
+        if (thread_.joinable()) return;
+        if (videoIndex_ >= 0 && OpenStream(AVMEDIA_TYPE_VIDEO, &video_, device) < 0) {
+            file_->streams[videoIndex_]->discard = AVDISCARD_ALL;
+            videoIndex_ = -1;
+        }
+        thread_ = std::thread([this] { Read(); });
     }
 
     bool HasVideo() const override { return videoIndex_ >= 0; }
@@ -145,7 +160,7 @@ private:
     }
 
     // The best stream of a kind with its decoder open; -1 when there is none.
-    int OpenStream(AVMediaType kind, AVCodecContext** context) {
+    int OpenStream(AVMediaType kind, AVCodecContext** context, const CardDevice& device) {
         const AVCodec* codec = nullptr;
         const int index = av_find_best_stream(file_, kind, -1, -1, &codec, 0);
         if (index < 0 || codec == nullptr) return -1;
@@ -158,7 +173,7 @@ private:
         }
         made->pkt_timebase = stream->time_base;
         made->thread_count = 0;   // as many as the machine has
-        if (kind == AVMEDIA_TYPE_VIDEO) UseCard(codec, made);
+        if (kind == AVMEDIA_TYPE_VIDEO) UseCard(codec, made, device);
         if (avcodec_open2(made, codec, nullptr) < 0) {
             avcodec_free_context(&made);
             return -1;
@@ -169,7 +184,7 @@ private:
 
     // The graphics card decodes when it has this codec (Direct3D 11 on Windows, VA-API elsewhere); the decoder falls back to the CPU
     // by itself for a stream the card refuses.
-    void UseCard(const AVCodec* codec, AVCodecContext* context) {
+    void UseCard(const AVCodec* codec, AVCodecContext* context, const CardDevice& device) {
 #ifdef _WIN32
         constexpr AVHWDeviceType kind = AV_HWDEVICE_TYPE_D3D11VA;
 #else
@@ -179,7 +194,11 @@ private:
             const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
             if (config == nullptr) return;
             if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) == 0 || config->device_type != kind) continue;
-            if (av_hwdevice_ctx_create(&card_, kind, nullptr, nullptr, 0) < 0) return;
+            // On the window's device the pictures stay on the card; on a device of the decoder's own each is fetched to memory.
+            card_ = CardContextOn(device);
+            shared_ = card_ != nullptr;
+            if (!shared_ && av_hwdevice_ctx_create(&card_, kind, nullptr, nullptr, 0) < 0) return;
+            if (shared_) context->extra_hw_frames = kCardPictures;
             cardFormat_ = config->pix_fmt;
             context->hw_device_ctx = av_buffer_ref(card_);
             context->opaque = this;
@@ -223,6 +242,7 @@ private:
         const double sound = static_cast<double>(Sound()) / Audio::kRate;
         const bool pictures = videoIndex_ < 0 || pictures_.size() >= kPicturesAhead;
         const bool sounds = soundIndex_ < 0 || sound >= kSoundAhead;
+        if (shared_ && pictures_.size() >= kCardPicturesMost) return true;
         return (pictures && sounds) || pictures_.size() >= kPicturesMost || sound >= kSoundMost;
     }
 
@@ -307,6 +327,10 @@ private:
         // A picture the card decoded is brought to memory in the card's own layout (NV12 for 8 bits): the planes go back up to the GPU
         // from there, a round trip a shared texture would spare.
         const AVFrame* frame = decoded;
+        if (shared_ && decoded->format == cardFormat_) {
+            TakeCardPicture(decoded);
+            return;
+        }
         if (decoded->format == cardFormat_ && cardFormat_ != AV_PIX_FMT_NONE) {
             if (fetched_ == nullptr) fetched_ = av_frame_alloc();
             av_frame_unref(fetched_);
@@ -328,11 +352,7 @@ private:
         picture->width = w, picture->height = h, picture->chromaWidth = cw, picture->chromaHeight = ch;
         picture->interleaved = pairs;
         picture->fullRange = full && !rgb;
-        if (rgb) picture->matrix = 0;
-        else if (frame->colorspace == AVCOL_SPC_BT709) picture->matrix = 1;
-        else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M) picture->matrix = 0;
-        else if (frame->colorspace == AVCOL_SPC_BT2020_NCL) picture->matrix = 2;
-        else picture->matrix = (w >= 1280 || h > 576) ? 1 : 0;   // a file that does not say: high definition is BT.709
+        picture->matrix = rgb ? 0 : MatrixOf(frame);
         const std::size_t luma = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
         const std::size_t chroma = static_cast<std::size_t>(cw) * static_cast<std::size_t>(ch);
         picture->planes.resize((luma + 2 * chroma + 3) / 4 * 4);
@@ -347,11 +367,46 @@ private:
             rows(source->data[1], source->linesize[1], cw, ch);
             rows(source->data[2], source->linesize[2], cw, ch);
         }
+        Queue(frame, std::move(picture));
+    }
+
+    // 0 BT.601, 1 BT.709, 2 BT.2020; a file that does not say: high definition is BT.709.
+    static int MatrixOf(const AVFrame* frame) {
+        if (frame->colorspace == AVCOL_SPC_BT709) return 1;
+        if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M) return 0;
+        if (frame->colorspace == AVCOL_SPC_BT2020_NCL) return 2;
+        return (frame->width >= 1280 || frame->height > 576) ? 1 : 0;
+    }
+
+    void Queue(const AVFrame* frame, std::shared_ptr<VideoFrame> picture) {
         picture->seconds = lastPicture_ = SecondsOf(frame, videoIndex_, lastPicture_ + pictureStep_);
         if (frame->duration > 0) pictureStep_ = static_cast<double>(frame->duration) * av_q2d(file_->streams[videoIndex_]->time_base);
-
         std::lock_guard<std::mutex> lock(mutex_);
         pictures_.push_back(std::move(picture));
+    }
+
+    // A picture left where the card decoded it: the decoder's hold on it goes with the picture.
+    void TakeCardPicture(const AVFrame* frame) {
+        AVFrame* held = av_frame_clone(frame);
+        if (held == nullptr) return;
+        auto card = std::make_shared<CardPicture>();
+        card->texture = held->data[0];
+        card->index = static_cast<int>(reinterpret_cast<std::intptr_t>(held->data[1]));
+        AVBufferRef* device = av_buffer_ref(card_);
+        const std::shared_ptr<AVBufferRef> shared(device, [](AVBufferRef* r) { av_buffer_unref(&r); });
+        card->lock = [shared] { CardLock(shared.get(), true); };
+        card->unlock = [shared] { CardLock(shared.get(), false); };
+        card->keep = std::shared_ptr<void>(held, [](void* f) {
+            AVFrame* frame = static_cast<AVFrame*>(f);
+            av_frame_free(&frame);
+        });
+        auto picture = std::make_shared<VideoFrame>();
+        picture->width = frame->width, picture->height = frame->height;
+        picture->chromaWidth = (frame->width + 1) / 2, picture->chromaHeight = (frame->height + 1) / 2;
+        picture->matrix = MatrixOf(frame);
+        picture->fullRange = frame->color_range == AVCOL_RANGE_JPEG;
+        picture->card = std::move(card);
+        Queue(frame, std::move(picture));
     }
 
     void TakeSound(const AVFrame* frame) {
@@ -384,6 +439,7 @@ private:
     AVFrame* fetched_ = nullptr;
     AVBufferRef* card_ = nullptr;
     AVPixelFormat cardFormat_ = AV_PIX_FMT_NONE;
+    bool shared_ = false;   // the card's device is the window's: pictures stay on it
     int videoIndex_ = -1, soundIndex_ = -1;
     int displayWidth_ = 0, displayHeight_ = 0;
     double start_ = 0.0, duration_ = 0.0;

@@ -25,11 +25,11 @@ add_executable(Player WIN32
     Source/Media/Media.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
-    target_sources(Player PRIVATE Source/Media/Audio_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
+    target_sources(Player PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
     # A program without a console keeps the portable main.
     target_link_options(Player PRIVATE -Wl,/ENTRY:mainCRTStartup)
 else()
-    target_sources(Player PRIVATE Source/Media/Audio_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
+    target_sources(Player PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
 endif()
 target_include_directories(Player PRIVATE Source)
 target_link_libraries(Player PRIVATE GlassierApp FFmpeg)

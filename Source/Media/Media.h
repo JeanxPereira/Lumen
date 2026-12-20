@@ -4,6 +4,7 @@
 // the sound's clock.
 
 #include <cstddef>
+#include <functional>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -11,6 +12,21 @@
 #include <vector>
 
 namespace Player {
+
+// The device the window draws with, for the decoder to work on: its pictures then stay on the graphics card. Empty where that is not
+// written; the decoder then uses a device of its own and each picture is fetched to memory.
+struct CardDevice {
+    void* d3d11 = nullptr;   // ID3D11Device*, Windows
+};
+
+// A picture that stayed on the graphics card: the decoder's texture (ID3D11Texture2D*, an array of NV12 or P010 pictures) and this
+// picture's place in it. The decoder shares the device's video context: lock and unlock go around every use of it.
+struct CardPicture {
+    void* texture = nullptr;
+    int index = 0;
+    std::function<void()> lock, unlock;
+    std::shared_ptr<void> keep;   // the decoder's hold on the picture
+};
 
 // One decoded picture, 8 bits a sample, chroma at half the size each way: the luma's rows packed (width x height bytes), then the
 // Cb plane and the Cr plane (each chromaWidth x chromaHeight), or one plane of Cb Cr pairs.
@@ -22,6 +38,8 @@ struct VideoFrame {
     bool fullRange = false;
     double seconds = 0.0;      // when it shows, in the file's time
     std::vector<std::byte> planes;
+    // Set when the picture stayed on the card; `planes` is empty then.
+    std::shared_ptr<const CardPicture> card;
 };
 
 class Media {
@@ -29,6 +47,9 @@ public:
     // Null and *error when the file cannot be opened or has neither picture nor sound that FFmpeg decodes.
     static std::unique_ptr<Media> Open(const std::filesystem::path& file, std::string* error);
     virtual ~Media() = default;
+
+    // Starts the decoding, the picture's on `device` when it can be. Once, before the first Frame.
+    virtual void Begin(const CardDevice& device) = 0;
 
     virtual bool HasVideo() const = 0;
     // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
