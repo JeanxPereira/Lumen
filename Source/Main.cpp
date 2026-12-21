@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover, --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -13,7 +13,12 @@
 #include <Glassier/Material/Recipe/GlassRecipe.h>
 #include <Glassier/Platform/ImageIo.h>
 #include <Glassier/Runtime/Timing.h>
+#include <Glassier/Components/GroupedForm.h>
+#include <Glassier/Components/SegmentedControl.h>
+#include <Glassier/UI.h>
 #include <GlassierApp/App.h>
+#include <GlassierApp/SettingsWindow.h>
+#include <GlassierApp/Stage.h>
 #include <GlassierApp/Window.h>
 
 #include <algorithm>
@@ -46,6 +51,23 @@ Size BodyFor(const Lumen::Media& media) {
     return {std::round(picture.width * k), std::round(picture.height * k)};
 }
 
+// The settings window's Player pane: the controls' style, AVKit's or the TV app's. The choice is the window's, read by its thread.
+struct PlayerPane {
+    std::shared_ptr<std::atomic<bool>> tv;
+    std::function<void()> changed;
+    Runtime::State<int> style = 0;
+    Runtime::Element body() {
+        using namespace Components;
+        const auto choose = [tv = tv, changed = changed, style = style](int index) mutable {
+            *tv = index == 1;
+            style.Set(index);
+            if (changed) changed();
+        };
+        return GroupedFormView({FormSection(std::nullopt, {FormRow("Controls", SegmentedControl({"AVKit", "TV"}, *tv ? 1 : 0, choose))})});
+    }
+    bool operator==(const PlayerPane& other) const { return tv == other.tv; }
+};
+
 int Run(int argc, char** argv) {
     const App::Arguments arguments(argc, argv);
     const auto file = Lumen::FileArgument(argc, argv);
@@ -74,17 +96,23 @@ int Run(int argc, char** argv) {
     struct Styles {
         Lumen::Controls av;
         Lumen::TvControls tv;
-        bool useTv = false;
+        std::shared_ptr<std::atomic<bool>> tvStyle;   // the settings window's thread writes it too
         std::shared_ptr<Lumen::Media> media = {};
+        std::function<void()> openSettings = {};
         std::span<Render::Layer* const> Update(Platform::WindowRenderer& renderer, Size body, double scale, Appearance appearance, std::string* why) {
-            return useTv ? tv.Update(renderer, body, scale, appearance, why) : av.Update(renderer, body, scale, appearance, why);
+            return *tvStyle ? tv.Update(renderer, body, scale, appearance, why) : av.Update(renderer, body, scale, appearance, why);
         }
         bool Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
             if (key == Runtime::Key::Tab) {
-                if (phase == Runtime::KeyPhase::Down) useTv = !useTv;
+                if (phase == Runtime::KeyPhase::Down) *tvStyle = !*tvStyle;
                 return true;
             }
-            return useTv ? tv.Key(key, phase, modifiers) : av.Key(key, phase, modifiers);
+            // Control and the comma: the settings window.
+            if (key == Runtime::Key::Comma && modifiers.control) {
+                if (phase == Runtime::KeyPhase::Down && openSettings) openSettings();
+                return true;
+            }
+            return *tvStyle ? tv.Key(key, phase, modifiers) : av.Key(key, phase, modifiers);
         }
         bool Pointer(const Platform::PointerEvent& event) {
             // The secondary button opens the film's menu where it was pressed, unless a menu is already open there.
@@ -92,7 +120,7 @@ int Run(int argc, char** argv) {
                 Context(event.position, true);
                 return true;
             }
-            return useTv ? tv.Pointer(event) : av.Pointer(event);
+            return *tvStyle ? tv.Pointer(event) : av.Pointer(event);
         }
         // The film's menu: what the controls do, then the controls' style.
         void Context(Point at, bool pressed) {
@@ -120,11 +148,17 @@ int Run(int argc, char** argv) {
             if (host != nullptr) request.items.push_back(item(host->IsFullScreen() ? "Exit Full Screen" : "Enter Full Screen", [host = host] { host->ToggleFullScreen(); }));
             request.items.push_back(MenuItem::Separator());
             MenuItem style = item("Controls", {});
-            style.submenu.push_back(item("AVKit", [this] { useTv = false; }, !useTv));
-            style.submenu.push_back(item("TV", [this] { useTv = true; }, useTv));
+            style.submenu.push_back(item("AVKit", [this] { *tvStyle = false; }, !*tvStyle));
+            style.submenu.push_back(item("TV", [this] { *tvStyle = true; }, *tvStyle));
             request.items.push_back(std::move(style));
+            if (openSettings) {
+                MenuItem settings = item("Settings\xE2\x80\xA6", openSettings);
+                settings.keyEquivalent = "Ctrl+,";
+                request.items.push_back(MenuItem::Separator());
+                request.items.push_back(std::move(settings));
+            }
             request.at = at, request.pressed = pressed;
-            if (useTv) tv.Ask(std::move(request));
+            if (*tvStyle) tv.Ask(std::move(request));
             else av.Ask(std::move(request));
         }
         void SetTint(float amount) {
@@ -134,8 +168,8 @@ int Run(int argc, char** argv) {
         }
         Platform::WindowHost* host = nullptr;
         float tint = Components::GlassTintAmountDefault;
-        bool Moving() const { return useTv ? tv.Moving() : av.Moving(); }
-        std::optional<double> Wake() const { return useTv ? tv.Wake() : av.Wake(); }
+        bool Moving() const { return *tvStyle ? tv.Moving() : av.Moving(); }
+        std::optional<double> Wake() const { return *tvStyle ? tv.Wake() : av.Wake(); }
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
@@ -145,10 +179,9 @@ int Run(int argc, char** argv) {
         void SetHost(Platform::WindowHost* window) { host = window, av.SetHost(window), tv.SetHost(window); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
     };
-    const auto controls = std::make_shared<Styles>(Styles{Lumen::Controls(media, resources), Lumen::TvControls(media, resources), false, media});
+    const auto controls = std::make_shared<Styles>(Styles{Lumen::Controls(media, resources), Lumen::TvControls(media, resources), std::make_shared<std::atomic<bool>>(false), media});
     if (const auto tint = arguments.Value("--glass")) controls->SetTint(static_cast<float>(std::atof(tint->c_str())));
-    if (arguments.Has("--context")) controls->Hold(), controls->Context({420.0, 180.0}, false);
-    if (const auto style = arguments.Value("--style")) controls->useTv = *style == "tv";
+    if (const auto style = arguments.Value("--style")) *controls->tvStyle = *style == "tv";
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (arguments.Has("--scrub")) controls->tv.HoldScrub();
@@ -205,7 +238,15 @@ int Run(int argc, char** argv) {
     options.body = BodyFor(*media);
     options.pictureContent = true;
     options.activates = !arguments.Has("--no-activate");
-    if (arguments.Has("--dark") || arguments.Has("--light")) options.theme = arguments.Theme();
+    // The appearance is the stage's: the saved one, the settings window's choice, or the flag's for this run.
+    const auto stage = std::make_shared<App::Stage>();
+    stage->FollowSaved();
+    if (arguments.Has("--dark") || arguments.Has("--light")) {
+        App::StageChoices run = stage->Choices();
+        run.appearance = arguments.Has("--dark") ? App::AppearanceChoice::Dark : App::AppearanceChoice::Light;
+        stage->Set(run);
+    }
+    options.stage = stage, options.backdrop = false;
     // The window draws when a picture is due, not at every refresh of the display: a thread rests until the next picture's time and
     // asks for one frame then.
     struct Pacing {
@@ -214,6 +255,26 @@ int Run(int argc, char** argv) {
         std::atomic<bool> stop{false};
     };
     const auto pacing = std::make_shared<Pacing>();
+    // The settings window: System Settings' Appearance pane (the appearance and the Liquid Glass) and the player's own.
+    const auto redraw = [pacing] {
+        std::lock_guard<std::mutex> lock(pacing->mutex);
+        if (pacing->host != nullptr) pacing->host->RequestFrame();
+    };
+    std::vector<App::SidebarPane> panes;
+    for (App::SidebarPane& pane : App::SettingsPanes())
+        if (pane.builtIn == 0) panes.push_back(std::move(pane));
+    App::SidebarPane player;
+    player.title = "Player", player.symbol = "play.rectangle";
+    player.enclosureLight = {0.0f, 122 / 255.0f, 1.0f, 1.0f}, player.enclosureDark = {10 / 255.0f, 132 / 255.0f, 1.0f, 1.0f};
+    player.detail = [style = controls->tvStyle, redraw] { return Runtime::Element(PlayerPane{style, redraw}); };
+    panes.push_back(std::move(player));
+    const auto settings = std::make_shared<App::SettingsWindow>(resources, stage, std::move(panes));
+    controls->openSettings = [settings] { settings->Open(); };
+    if (const auto pane = arguments.Value("--settings")) {
+        if (capture) settings->Capture(std::filesystem::path(*capture).replace_extension(".settings.png"));
+        settings->Open(false, *pane);
+    }
+    if (arguments.Has("--context")) controls->Hold(), controls->Context({420.0, 180.0}, false);
     controls->SetTitleBar(Window::TitleBarHeightOf(options.toolbar));
     options.hosted = [pacing, controls](Platform::WindowHost* host) {
         controls->SetHost(host);
@@ -241,6 +302,8 @@ int Run(int argc, char** argv) {
     const int code = App::RunWindow(resources, options, std::move(content), &error);
     pacing->stop = true;
     pacer.join();
+    controls->openSettings = {};
+    settings->Close();
     if (code != 0) App::ReportFailure("Lumen", error);
     if (arguments.Has("--timing")) {
         const double lasted = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - began;
