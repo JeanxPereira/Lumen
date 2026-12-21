@@ -183,12 +183,18 @@ private:
                 media_->SetMuted(false);
                 if (!caught) media_->SetVolume(Glassier::Components::PlayerVolumeValue(layout_.volumeSlider, at.x, grab_));
             } else if (layout_.volumeShown && In(layout_.volumeButton, at)) {
-                press_ = Press::Mute;
+                press_ = Press::Mute, Depress(press_, true, now);
             } else if (layout_.displayModeShown && In(layout_.displayMode, at)) {
                 press_ = Press::FullScreen, Depress(press_, true, now);
             } else if (layout_.barShown && In(layout_.auxiliary, at)) {
                 // The speed button opens its menu at the press; the release may choose in it.
                 asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
+                // Its press lasts as long as the menu.
+                Depress(Press::Speed, true, now);
+                asked_->closed = [this] {
+                    Depress(Press::Speed, false, Now());
+                    if (host_ != nullptr) host_->RequestFrame();
+                };
             } else if (InCircle(layout_.play, at)) {
                 press_ = Press::Play, Depress(press_, true, now);
             } else if (layout_.transport.skips && InCircle(layout_.skipBack, at)) {
@@ -199,9 +205,6 @@ private:
         } else if (event.type == Type::Move && press_ == Press::Knob) {
             scrub_ = Glassier::Components::PlayerScrubberValue(layout_.scrubber, at.x, grab_);
             media_->Seek(*scrub_ * media_->Duration());
-        } else if (event.type == Type::Move && press_ != Press::None && press_ != Press::Knob && press_ != Press::Volume) {
-            // A held button is pressed while the pointer is over it.
-            Depress(press_, Inside(press_, at), now);
         } else if (event.type == Type::Move && press_ == Press::Volume) {
             media_->SetVolume(Glassier::Components::PlayerVolumeValue(layout_.volumeSlider, at.x, grab_));
         } else if (event.type == Type::Up && event.button == 0) {
@@ -261,7 +264,7 @@ public:
     }
 
 private:
-    enum class Press { None, Play, Back, Forward, Knob, Volume, Mute, FullScreen };
+    enum class Press { None, Play, Back, Forward, Knob, Volume, Mute, FullScreen, Speed };
 
     static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static bool In(const Glassier::Rect& r, Glassier::Point p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
@@ -299,7 +302,7 @@ private:
         model.opacity = Opacity(now);
         model.transport = Transport(now);
         for (int i = 0; i < 3; ++i) model.flex[i] = glass_[i].Flex(), model.glow[i] = glass_[i].Glow();
-        for (int i = 0; i < 4; ++i) model.pressed[i] = Pressed(i, now);
+        for (int i = 0; i < 6; ++i) model.pressed[i] = Pressed(i, now);
         model.fullScreen = host_ != nullptr && host_->IsFullScreen();
         model.top = model.fullScreen ? 0.0 : titleBar_;
         model.fullScreenButton = true;   // showsFullScreenToggleButton, which a program sets: this one does
@@ -307,11 +310,18 @@ private:
         model.volume = media_->Volume(), model.muted = media_->Muted();
         return model;
     }
-    // The pressed look's four buttons: skip back, play, skip forward, full screen; -1 for another press.
-    static int ButtonOf(Press press) { return press == Press::Back ? 0 : press == Press::Play ? 1 : press == Press::Forward ? 2 : press == Press::FullScreen ? 3 : -1; }
-    bool Inside(Press press, Glassier::Point at) const {
-        return press == Press::Back ? InCircle(layout_.skipBack, at) : press == Press::Play ? InCircle(layout_.play, at) :
-               press == Press::Forward ? InCircle(layout_.skipForward, at) : press == Press::FullScreen ? In(layout_.displayMode, at) : false;
+    // The pressed look's buttons, in the model's order; -1 for another press. A held button stays pressed until the release, wherever
+    // the pointer goes.
+    static int ButtonOf(Press press) {
+        switch (press) {
+        case Press::Back: return 0;
+        case Press::Play: return 1;
+        case Press::Forward: return 2;
+        case Press::FullScreen: return 3;
+        case Press::Mute: return 4;
+        case Press::Speed: return 5;
+        default: return -1;
+        }
     }
     void Depress(Press press, bool down, double now) {
         const int i = ButtonOf(press);
@@ -376,7 +386,7 @@ private:
     struct Depression {
         double from = 0.0, to = 0.0, at = -1.0;
     };
-    Depression depress_[4];
+    Depression depress_[6];
     Glassier::Components::GlassInteraction glass_[3];
     std::unique_ptr<Glassier::Components::ControlLayers> symbols_;
     std::vector<std::unique_ptr<Glassier::Material::Glow::GlowTreeLayers>> glows_;
