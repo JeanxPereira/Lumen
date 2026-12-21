@@ -56,6 +56,10 @@ public:
         const double step = last_ ? std::clamp(now - *last_, 0.0, 0.1) : 0.0;
         last_ = now;
         for (Button& button : buttons_) button.scale.Advance(step), button.tint.Advance(step);
+        // The sliders' knobs: glass and grown while held, on their own motion.
+        const Rect knobs[2] = {layout_.thumb, layout_.volumeThumb};
+        const bool held[2] = {press_ == Press::Timeline, press_ == Press::Volume};
+        for (int i = 0; i < 2; ++i) poses_[i] = knobs[i].width > 0.0 ? knobs_[i].Step(Components::TvKnobInput(knobs[i], held[i]), now) : Components::SliderKnobPose{};
         const Components::TvControlsScene scene = Components::MakeTvControls(Model(now), body, scale, measure_.get());
         layout_ = scene.layout;
         layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
@@ -68,6 +72,8 @@ public:
         menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
+    // The timeline held as a scrub holds it, for a capture.
+    void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
     void SetTitleBar(double height) { titleBar_ = height; }
     void Hold() { held_ = true, visibility_.SetHeld(true, Now()); }
@@ -147,6 +153,7 @@ public:
         const double now = Now();
         if (now - shownAt_ < Glassier::Components::TvControlsFadeDuration || shown_ != visibility_.Shown()) return true;
         if (asked_.has_value() || (menus_ && menus_->NeedsFrame())) return true;
+        if (knobs_[0].NeedsFrame() || knobs_[1].NeedsFrame()) return true;
         if (now - scrubAt_ < Glassier::Components::TvScrubFadeDuration) return true;
         for (const Fill& fill : fills_)
             if (now - fill.at < Glassier::Components::TvItemFillDuration) return true;
@@ -257,6 +264,8 @@ private:
         model.length = media_->Duration();
         model.opacity = Opacity(now);
         model.scrubbing = Scrubbing(now);
+        model.knobPressed[0] = press_ == Press::Timeline, model.knobPressed[1] = press_ == Press::Volume;
+        model.knobPose[0] = poses_[0], model.knobPose[1] = poses_[1];
         model.fullScreen = host_ != nullptr && host_->IsFullScreen();
         model.top = model.fullScreen ? 0.0 : titleBar_;
         model.sound = media_->HasSound();
@@ -280,6 +289,8 @@ private:
     std::optional<double> last_;
     bool shown_ = false, held_ = false, speeds_ = false, open_ = false;
     Fill fills_[2];
+    Glassier::Components::SliderKnobMotion knobs_[2];
+    Glassier::Components::SliderKnobPose poses_[2];
     bool over_ = false;
     double scrubFrom_ = 0.0, scrubTo_ = 0.0, scrubAt_ = -1.0;
     std::unique_ptr<Glassier::Components::MenuOverlay> menus_;

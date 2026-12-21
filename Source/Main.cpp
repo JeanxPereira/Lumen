@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -95,6 +95,7 @@ int Run(int argc, char** argv) {
     if (const auto style = arguments.Value("--style")) controls->useTv = *style == "tv";
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
+    if (arguments.Has("--scrub")) controls->tv.HoldScrub();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
     if (arguments.Has("--mute")) media->SetMuted(true);
