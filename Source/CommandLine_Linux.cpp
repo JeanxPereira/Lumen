@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-namespace Player {
+namespace Lumen {
 
 std::optional<std::filesystem::path> FileArgument(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
@@ -10,4 +10,4 @@ std::optional<std::filesystem::path> FileArgument(int argc, char** argv) {
     return std::nullopt;
 }
 
-} // namespace Player
+} // namespace Lumen

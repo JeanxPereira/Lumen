@@ -2,14 +2,14 @@
 
 #include <Glassier/Components/LayerParts.h>
 #include <Glassier/Render/Kernel.h>
-#include <PlayerKernels.h>
+#include <LumenKernels.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
 #include <span>
 
-namespace Player {
+namespace Lumen {
 
 namespace {
 
@@ -29,7 +29,7 @@ Render::KernelId Kernel() {
     std::call_once(once, [] {
         Render::RegisterKernels();
         Render::Kernel kernel;
-        kernel.name = "PlayerVideoTexels";
+        kernel.name = "LumenVideoTexels";
         kernel.compute = Kernels::VideoTexelsComp();
         kernel.bindings = kBindings;
         kernel.constantBytes = sizeof(Arguments);
@@ -78,4 +78,4 @@ void VideoLayer::Release() {
     shown_.reset();
 }
 
-} // namespace Player
+} // namespace Lumen

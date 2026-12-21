@@ -1,4 +1,6 @@
-# GlassierPlayer
+# Lumen
+
+LumenPlayer, by its public name; in this repository it is Lumen.
 
 A media player whose window and interface are Glassier's (Liquid Glass as macOS draws it, in C++). Windows first, Linux second.
 
@@ -13,7 +15,7 @@ requires, and the Vulkan SDK must be installed.
 ```
 cmake --preset windows
 cmake --build --preset windows-release
-Build\windows\Release\Player.exe <file>
+Build\windows\Release\Lumen.exe <file>
 ```
 
 On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.

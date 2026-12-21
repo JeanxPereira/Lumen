@@ -9,7 +9,7 @@ extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 }
 
-namespace Player {
+namespace Lumen {
 
 AVBufferRef* CardContextOn(const CardDevice& device) {
     if (device.d3d11 == nullptr) return nullptr;
@@ -29,4 +29,4 @@ void CardLock(AVBufferRef* context, bool lock) {
     else d3d->unlock(d3d->lock_ctx);
 }
 
-} // namespace Player
+} // namespace Lumen

@@ -1,4 +1,4 @@
-// A decoded picture's Y'CbCr planes as a surface's BGRA8 texels (Player::VideoLayer through Render::Contents::Compute).
+// A decoded picture's Y'CbCr planes as a surface's BGRA8 texels (Lumen::VideoLayer through Render::Contents::Compute).
 //
 // Bindings (storage buffers): 0 the planes' bytes packed in words, the luma's rows first (width x height), then the chroma at
 // half the size each way: the Cb plane and the Cr plane, or one plane of Cb Cr pairs; 1 the texel words, one per pixel.

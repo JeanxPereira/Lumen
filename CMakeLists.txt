@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(GlassierPlayer VERSION 0.0.0 LANGUAGES CXX)
+project(Lumen VERSION 0.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,21 +20,21 @@ add_subdirectory("${GLASSIER_DIR}" Glassier EXCLUDE_FROM_ALL)
 
 include(CMake/FFmpeg.cmake)
 
-add_executable(Player WIN32
+add_executable(Lumen WIN32
     Source/Main.cpp
     Source/Media/Media.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
-    target_sources(Player PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
+    target_sources(Lumen PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
     # A program without a console keeps the portable main.
-    target_link_options(Player PRIVATE -Wl,/ENTRY:mainCRTStartup)
+    target_link_options(Lumen PRIVATE -Wl,/ENTRY:mainCRTStartup)
 else()
-    target_sources(Player PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
+    target_sources(Lumen PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
 endif()
-target_include_directories(Player PRIVATE Source)
-target_link_libraries(Player PRIVATE GlassierApp FFmpeg)
+target_include_directories(Lumen PRIVATE Source)
+target_link_libraries(Lumen PRIVATE GlassierApp FFmpeg)
 # Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
-target_compile_definitions(Player PRIVATE PLAYER_ASSETS_HINT="${GLASSIER_DIR}/Assets")
-glassier_target_warnings(Player)
-glassier_kernels(Player SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER PlayerKernels.h NAMESPACE Player::Kernels)
-ffmpeg_copy_runtime(Player)
+target_compile_definitions(Lumen PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
+glassier_target_warnings(Lumen)
+glassier_kernels(Lumen SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
+ffmpeg_copy_runtime(Lumen)

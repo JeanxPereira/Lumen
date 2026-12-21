@@ -15,7 +15,7 @@
 #include <memory>
 #include <string>
 
-namespace Player {
+namespace Lumen {
 
 // The device a decoder can work on so that its pictures reach the layer on the card; empty where that is not written.
 CardDevice CardDeviceOf(Glassier::Platform::WindowRenderer& renderer);
@@ -49,4 +49,4 @@ private:
     Glassier::Render::KernelId kernel_ = 0;
 };
 
-} // namespace Player
+} // namespace Lumen

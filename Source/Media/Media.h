@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace Player {
+namespace Lumen {
 
 // The device the window draws with, for the decoder to work on: its pictures then stay on the graphics card. Empty where that is not
 // written; the decoder then uses a device of its own and each picture is fetched to memory.
@@ -76,4 +76,4 @@ public:
     virtual const std::string& AudioFailure() const = 0;
 };
 
-} // namespace Player
+} // namespace Lumen

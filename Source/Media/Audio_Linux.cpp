@@ -1,6 +1,6 @@
 #include "Media/Audio.h"
 
-namespace Player {
+namespace Lumen {
 
 // Not written: a film plays silent on Linux, by the steady clock.
 std::unique_ptr<Audio> Audio::Create(Pull, std::string* error) {
@@ -8,4 +8,4 @@ std::unique_ptr<Audio> Audio::Create(Pull, std::string* error) {
     return nullptr;
 }
 
-} // namespace Player
+} // namespace Lumen

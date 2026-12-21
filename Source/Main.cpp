@@ -1,4 +1,4 @@
-// A film in a Glassier window: Player <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
+// A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
 // --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
@@ -31,7 +31,7 @@ using namespace Glassier;
 constexpr Size kLargestBody{1280.0, 720.0};
 constexpr Size kSoundBody{480.0, 270.0};
 
-Size BodyFor(const Player::Media& media) {
+Size BodyFor(const Lumen::Media& media) {
     if (!media.HasVideo()) return kSoundBody;
     const Size picture{static_cast<double>(media.DisplayWidth()), static_cast<double>(media.DisplayHeight())};
     const double k = std::min({1.0, kLargestBody.width / picture.width, kLargestBody.height / picture.height});
@@ -40,29 +40,29 @@ Size BodyFor(const Player::Media& media) {
 
 int Run(int argc, char** argv) {
     const App::Arguments arguments(argc, argv);
-    const auto file = Player::FileArgument(argc, argv);
+    const auto file = Lumen::FileArgument(argc, argv);
     if (!file) {
-        App::ReportFailure("Player", "No file was given: start the program with a film's path, or drop the file on the program.");
+        App::ReportFailure("Lumen", "No file was given: start the program with a film's path, or drop the file on the program.");
         return 2;
     }
     std::filesystem::path resources = App::FindAssets();
-    if (resources.empty() && std::filesystem::exists(PLAYER_ASSETS_HINT)) resources = PLAYER_ASSETS_HINT;
+    if (resources.empty() && std::filesystem::exists(LUMEN_ASSETS_HINT)) resources = LUMEN_ASSETS_HINT;
     if (resources.empty()) {
-        App::ReportFailure("Player", "Glassier's Assets were not found above the program, nor named by GLASSIER_ASSETS.");
+        App::ReportFailure("Lumen", "Glassier's Assets were not found above the program, nor named by GLASSIER_ASSETS.");
         return 2;
     }
     std::string error;
-    const std::shared_ptr<Player::Media> media = Player::Media::Open(*file, &error);
+    const std::shared_ptr<Lumen::Media> media = Lumen::Media::Open(*file, &error);
     if (!media) {
-        App::ReportFailure("Player", error);
+        App::ReportFailure("Lumen", error);
         return 1;
     }
-    if (!media->AudioFailure().empty()) std::fprintf(stderr, "Player: the film plays silent: %s\n", media->AudioFailure().c_str());
+    if (!media->AudioFailure().empty()) std::fprintf(stderr, "Lumen: the film plays silent: %s\n", media->AudioFailure().c_str());
     Timing::SetEnabled(arguments.Has("--timing"));
 
-    const auto video = std::make_shared<Player::VideoLayer>();
+    const auto video = std::make_shared<Lumen::VideoLayer>();
     const auto black = std::make_shared<Render::Layer>();
-    const auto controls = std::make_shared<Player::Controls>(media, resources);
+    const auto controls = std::make_shared<Lumen::Controls>(media, resources);
     if (arguments.Has("--controls")) controls->Hold();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
@@ -72,12 +72,12 @@ int Run(int argc, char** argv) {
             Image drawn;
             std::string failure;
             if (!renderer.ReadBack(drawn, &failure) || !SavePng(drawn, std::filesystem::path(*capture).wstring()))
-                std::fprintf(stderr, "Player: the capture was not written: %s\n", failure.c_str());
+                std::fprintf(stderr, "Lumen: the capture was not written: %s\n", failure.c_str());
         }
         black->SetBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
         Components::SetLayerFrame(*black, {0.0, 0.0, body.width, body.height});
         // The decoding starts with the window, on its device when the card can decode there.
-        media->Begin(Player::CardDeviceOf(renderer));
+        media->Begin(Lumen::CardDeviceOf(renderer));
         const Size shown = video->Fit(body, {static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())});
         if (!video->Show(renderer, media->Frame(), {shown.width * scale, shown.height * scale}, why)) return false;
         Render::Layer* const over = controls->Update(renderer, body, scale, why);
@@ -114,23 +114,23 @@ int Run(int argc, char** argv) {
         while (!pacing->stop) {
             const std::optional<double> due = media->UntilNextPicture();
             if (!due) {
-                Player::Rest(kLook);
+                Lumen::Rest(kLook);
                 continue;
             }
-            Player::Rest(std::min(*due, kLook));
+            Lumen::Rest(std::min(*due, kLook));
             if (*due > kLook) continue;
             {
                 std::lock_guard<std::mutex> lock(pacing->mutex);
                 if (pacing->host != nullptr) pacing->host->RequestFrame();
             }
             // The frame takes the picture; until it has, the same one would be due again at once.
-            Player::Rest(0.002);
+            Lumen::Rest(0.002);
         }
     });
     const int code = App::RunWindow(resources, options, std::move(content), &error);
     pacing->stop = true;
     pacer.join();
-    if (code != 0) App::ReportFailure("Player", error);
+    if (code != 0) App::ReportFailure("Lumen", error);
     if (arguments.Has("--timing")) Timing::PrintTable(stderr);
     return code;
 }

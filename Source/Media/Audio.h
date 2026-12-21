@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 
-namespace Player {
+namespace Lumen {
 
 class Audio {
 public:
@@ -27,4 +27,4 @@ public:
     virtual double Heard() const = 0;
 };
 
-} // namespace Player
+} // namespace Lumen

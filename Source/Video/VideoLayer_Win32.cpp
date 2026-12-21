@@ -18,7 +18,7 @@
 // IID_PPV_ARGS and ComPtr::As expand to __uuidof, a Microsoft extension token that -Wpedantic flags.
 #pragma clang diagnostic ignored "-Wlanguage-extension-token"
 
-namespace Player {
+namespace Lumen {
 
 namespace {
 
@@ -166,4 +166,4 @@ void VideoLayer::ReleaseCard() {
     card_.reset();
 }
 
-} // namespace Player
+} // namespace Lumen

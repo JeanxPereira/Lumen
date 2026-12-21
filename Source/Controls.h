@@ -20,7 +20,7 @@
 #include <optional>
 #include <string>
 
-namespace Player {
+namespace Lumen {
 
 class Controls {
 public:
@@ -198,4 +198,4 @@ private:
     double shownAt_ = -1e9, opacityFrom_ = 0.0;
 };
 
-} // namespace Player
+} // namespace Lumen

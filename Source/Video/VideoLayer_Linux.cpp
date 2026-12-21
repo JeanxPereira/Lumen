@@ -1,6 +1,6 @@
 #include "Video/VideoLayer.h"
 
-namespace Player {
+namespace Lumen {
 
 // Not written for Linux: every picture comes in memory there.
 struct VideoLayer::Card {};
@@ -17,4 +17,4 @@ bool VideoLayer::ShowCard(Glassier::Platform::WindowRenderer&, const VideoFrame&
 
 void VideoLayer::ReleaseCard() {}
 
-} // namespace Player
+} // namespace Lumen

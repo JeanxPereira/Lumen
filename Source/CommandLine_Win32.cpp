@@ -6,7 +6,7 @@
 
 #include <string_view>
 
-namespace Player {
+namespace Lumen {
 
 std::optional<std::filesystem::path> FileArgument(int, char**) {
     int count = 0;
@@ -19,4 +19,4 @@ std::optional<std::filesystem::path> FileArgument(int, char**) {
     return file;
 }
 
-} // namespace Player
+} // namespace Lumen

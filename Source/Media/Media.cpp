@@ -25,7 +25,7 @@ extern "C" {
 #include <thread>
 #include <utility>
 
-namespace Player {
+namespace Lumen {
 
 namespace {
 
@@ -515,4 +515,4 @@ std::unique_ptr<Media> Media::Open(const std::filesystem::path& file, std::strin
     return film;
 }
 
-} // namespace Player
+} // namespace Lumen

@@ -16,7 +16,7 @@
 #include <mutex>
 #include <thread>
 
-namespace Player {
+namespace Lumen {
 
 namespace {
 
@@ -177,4 +177,4 @@ std::unique_ptr<Audio> Audio::Create(Pull pull, std::string* error) {
     return audio;
 }
 
-} // namespace Player
+} // namespace Lumen
