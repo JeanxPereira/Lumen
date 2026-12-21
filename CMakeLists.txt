@@ -22,6 +22,7 @@ include(CMake/FFmpeg.cmake)
 
 add_executable(Lumen WIN32
     Source/Main.cpp
+    Source/Media/ChapterPictures.cpp
     Source/Media/Media.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)

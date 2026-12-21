@@ -3,6 +3,7 @@
 // The TV app's player controls over the film (Glassier's TvPlayerControls): the pointer and the keys to the film, the buttons'
 // press springs, the fade.
 
+#include "Media/ChapterPictures.h"
 #include "Media/Media.h"
 
 #include <Glassier/Asset/Locations.h>
@@ -11,6 +12,8 @@
 #include <Glassier/Platform/MenuHost.h>
 #include <Glassier/Platform/PopoverHost.h>
 #include <Glassier/Components/ProgressIndicator.h>
+#include <Glassier/Components/ScrollIndicator.h>
+#include <Glassier/Components/ScrollPhysics.h>
 #include <Glassier/Components/TvPlayerControls.h>
 #include <Glassier/Platform/WindowHost.h>
 #include <Glassier/Platform/WindowRenderer.h>
@@ -51,6 +54,8 @@ public:
         if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(tracks_ ? 1 : 2), asked_->pressed = false, speeds_ = false, tracks_ = false;
         if (asked_ && popupFlags_) Popup();
         // Asked by the flag, it opens once the film is on the window: what is behind it is read then.
+        // A chapter's picture came: the open list shows it.
+        if (pictures_ && ChaptersOpen() && picturesShown_ != pictures_->Count()) TakePictures(), popover_->Invalidate();
         if (chaptersAsked_ > 0 && layout_.chaptersItem.width > 0.0 && --chaptersAsked_ == 0) OpenChapters();
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
@@ -82,7 +87,7 @@ public:
         if (popups_) popups_->Release();
         if (popover_) popover_->Release();
         chapterLayers_.reset();
-        popover_.reset(), popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
+        pictures_.reset(), popover_.reset(), popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
     // A menu asked by a flag opens in its own windows too, for a check.
@@ -96,6 +101,10 @@ public:
     void AskTracks() { speeds_ = true, tracks_ = true; }
     // The chapters popover opened without the pointer, for a capture.
     void AskChapters() { chaptersAsked_ = 40; }
+    // The pictures the chapters' list shows beside the titles.
+    void SetChapterPictures(std::shared_ptr<ChapterPictures> pictures) { pictures_ = std::move(pictures); }
+    // The open list scrolled by a wheel's lines, for a capture.
+    void ScrollChapters(double lines) { chaptersFlagLines_ = lines; }
     // The timeline held as a scrub holds it, for a capture.
     void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
@@ -358,7 +367,10 @@ private:
         if (chapters_.empty()) return;
         if (!popover_) popover_ = std::make_unique<Glassier::Platform::PopoverHost>(*host_);
         chaptersLayout_ = C::LayoutTvChapters(chapters_, *measure_, host_->Scale());
-        chaptersScroll_ = 0.0, chaptersHover_ = -1, chaptersPress_ = -1;
+        chaptersScroll_ = {}, chaptersFade_ = {}, chaptersHover_ = -1, chaptersPress_ = -1;
+        chaptersScroll_.SetGeometry(chaptersLayout_.list.height, chaptersLayout_.rowsHeight);
+        if (chaptersFlagLines_ != 0.0) chaptersScroll_.ScrollLines(chaptersFlagLines_), chaptersFade_.Scrolled(Now());
+        TakePictures();
         Glassier::Platform::PopoverRequest request;
         request.positioning = C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height);
         request.content = chaptersLayout_.content;
@@ -369,14 +381,26 @@ private:
                 chapterLayers_ = std::make_unique<C::ControlLayers>();
                 if (!chapterLayers_->SetFonts(to.Context(), Glassier::Asset::SystemFont(assets_), assets_, error)) return nullptr;
             }
-            const std::vector<C::ControlOverlay> parts =
-                C::TvChaptersParts(chapters_, chaptersLayout_, {content.x, content.y}, chaptersScroll_, chaptersHover_, scheme, *measure_, scale);
+            const double now = Now();
+            chaptersScroll_.SetPointsPerPixel(1.0 / scale), chaptersScroll_.Advance(now);
+            std::vector<C::ControlOverlay> parts =
+                C::TvChaptersParts(chapters_, chaptersLayout_, {content.x, content.y}, ChapterScroll(scale), chaptersHover_, scheme, *measure_, scale);
+            // The list's overlay scroller while it shows.
+            const Glassier::Rect& list = chaptersLayout_.list;
+            const C::ScrollIndicatorKnob knob = C::ScrollIndicatorOf({list.height, chaptersLayout_.rowsHeight, chaptersScroll_.Offset(), 0.0, 0.0});
+            if (const double alpha = chaptersFade_.Animating(now) ? chaptersFade_.Alpha(now) : 0.0; knob.visible && alpha > 0.0) {
+                C::ControlOverlay part;
+                part.frame = {content.x + list.x + list.width - knob.rightInset - knob.width, content.y + list.y + knob.y, knob.width, knob.length};
+                part.cornerRadius = knob.width * 0.5, part.continuous = true;
+                part.color = C::ScrollIndicatorKnobColor(scheme), part.opacity = alpha;
+                parts.push_back(std::move(part));
+            }
             chapterLayers_->Update(to.Layers(), parts, {}, {content.x * 2.0 + content.width, content.y * 2.0 + content.height}, scale);
             return &chapterLayers_->Root();
         };
         request.pointer = [this](const Glassier::Platform::PointerEvent& event) {
             using Type = Glassier::Platform::PointerEvent::Type;
-            const int row = event.type == Type::Leave || event.type == Type::Cancel ? -1 : C::TvChapterAt(chaptersLayout_, chapters_.size(), event.position, chaptersScroll_);
+            const int row = event.type == Type::Leave || event.type == Type::Cancel ? -1 : C::TvChapterAt(chaptersLayout_, chapters_.size(), event.position, ChapterScroll(host_->Scale()));
             if (event.type == Type::Down && event.button == 0) chaptersPress_ = row;
             if (event.type == Type::Up && event.button == 0) {
                 const int pressed = std::exchange(chaptersPress_, -1);
@@ -388,13 +412,13 @@ private:
             }
             if (row != chaptersHover_) chaptersHover_ = row, popover_->Invalidate();
         };
-        // A line of the wheel moves the list by a third of a row (Lumen's own measure: the list's scroll is the system's).
+        // The wheel scrolls the list as a scroll view takes its lines.
         request.wheel = [this](Glassier::Point at, double lines) {
-            const double to = std::clamp(chaptersScroll_ - lines * 16.0, 0.0, C::TvChaptersScrollLimit(chaptersLayout_));
-            if (to == chaptersScroll_) return;
-            chaptersScroll_ = to, chaptersHover_ = C::TvChapterAt(chaptersLayout_, chapters_.size(), at, chaptersScroll_);
+            chaptersScroll_.ScrollLines(lines), chaptersFade_.Scrolled(Now());
+            chaptersHover_ = C::TvChapterAt(chaptersLayout_, chapters_.size(), at, ChapterScroll(host_->Scale()));
             popover_->Invalidate();
         };
+        request.moving = [this] { return chaptersScroll_.Animating() || chaptersFade_.Animating(Now()); };
         request.closed = [this] { SetFill(3, 0.0, Now()); };
         std::string failure;
         if (!popover_->Show(std::move(request), appearance_, [](const std::function<void()>& run) { run(); }, &failure))
@@ -406,7 +430,20 @@ private:
     std::unique_ptr<Glassier::Components::ControlLayers> chapterLayers_;
     std::vector<Glassier::Components::TvChapter> chapters_;
     Glassier::Components::TvChaptersLayout chaptersLayout_;
-    double chaptersScroll_ = 0.0;
+    // The pictures decoded by now put on the chapters.
+    void TakePictures() {
+        if (!pictures_) return;
+        picturesShown_ = pictures_->Count();
+        for (std::size_t i = 0; i < chapters_.size(); ++i)
+            if (!chapters_[i].image) chapters_[i].image = pictures_->At(i), chapters_[i].imageKey = "chapter " + std::to_string(i);
+    }
+    // Where the list is drawn: the scroll's position at whole pixels.
+    double ChapterScroll(double scale) const { return std::round(chaptersScroll_.Position() * scale) / scale; }
+    std::shared_ptr<ChapterPictures> pictures_;
+    std::size_t picturesShown_ = 0;
+    double chaptersFlagLines_ = 0.0;
+    Glassier::Components::ScrollPhysics chaptersScroll_;
+    Glassier::Components::ScrollIndicatorFade chaptersFade_;
     int chaptersHover_ = -1, chaptersPress_ = -1;
     int chaptersAsked_ = 0;   // frames until the popover asked by the flag opens
     bool menuOpen_ = false;
