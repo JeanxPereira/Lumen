@@ -156,6 +156,15 @@ public:
         }
         room_.notify_all();
     }
+    std::vector<Chapter> Chapters() const override {
+        std::vector<Chapter> chapters;
+        for (unsigned i = 0; i < file_->nb_chapters; ++i) {
+            const AVChapter* chapter = file_->chapters[i];
+            const AVDictionaryEntry* title = av_dict_get(chapter->metadata, "title", nullptr, 0);
+            chapters.push_back({title != nullptr ? title->value : "", std::max(static_cast<double>(chapter->start) * av_q2d(chapter->time_base) - start_, 0.0)});
+        }
+        return chapters;
+    }
     std::string Title() const override {
         const AVDictionaryEntry* entry = av_dict_get(file_->metadata, "title", nullptr, 0);
         return entry != nullptr ? entry->value : "";

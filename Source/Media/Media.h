@@ -47,6 +47,12 @@ struct SoundTrack {
     std::string title, language;
 };
 
+// One of a file's chapters: its title (empty when the file does not say) and where it starts, in seconds from the file's start.
+struct Chapter {
+    std::string title;
+    double start = 0.0;
+};
+
 class Media {
 public:
     // Null and *error when the file cannot be opened or has neither picture nor sound that FFmpeg decodes.
@@ -68,6 +74,8 @@ public:
     virtual std::vector<SoundTrack> SoundTracks() const = 0;
     virtual std::size_t HeardSoundTrack() const = 0;
     virtual void SetSoundTrack(std::size_t index) = 0;
+    // The file's chapters, in their order; none for a file without them.
+    virtual std::vector<Chapter> Chapters() const = 0;
     // The file's title tag; empty without one.
     virtual std::string Title() const = 0;
     // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
