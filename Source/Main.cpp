@@ -4,6 +4,7 @@
 #include "CommandLine.h"
 #include "Controls.h"
 #include "TvControls.h"
+#include "Media/Card.h"
 #include "Media/ChapterPictures.h"
 #include "Media/Media.h"
 #include "Pace.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -82,15 +84,16 @@ int Run(int argc, char** argv) {
         App::ReportFailure("Lumen", "Glassier's Assets were not found above the program, nor named by GLASSIER_ASSETS.");
         return 2;
     }
+    Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
+    // The windows' device is made while the film is opened.
+    const std::future<std::shared_ptr<void>> device = Lumen::StartWindowDevice();
     const std::shared_ptr<Lumen::Media> media = Lumen::Media::Open(*file, &error);
     if (!media) {
         App::ReportFailure("Lumen", error);
         return 1;
     }
     if (!media->AudioFailure().empty()) std::fprintf(stderr, "Lumen: the film plays silent: %s\n", media->AudioFailure().c_str());
-    Timing::SetEnabled(arguments.Has("--timing"));
-
     const auto video = std::make_shared<Lumen::VideoLayer>();
     const auto black = std::make_shared<Render::Layer>();
     // The two styles of controls over the one film: AVKit's and the TV app's; --style tv starts with the second, Tab changes.

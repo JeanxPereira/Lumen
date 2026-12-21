@@ -1,5 +1,7 @@
 #include "Media/Card.h"
 
+#include <Glassier/Platform/GpuDevice.h>
+
 #include <windows.h>
 
 #include <d3d11.h>
@@ -21,6 +23,11 @@ AVBufferRef* CardContextOn(const CardDevice& device) {
     d3d->device->AddRef();   // FFmpeg releases it with the context
     if (av_hwdevice_ctx_init(made) < 0) av_buffer_unref(&made);
     return made;
+}
+
+std::future<std::shared_ptr<void>> StartWindowDevice() {
+    // A failure is the window's to report: it asks for the device again.
+    return std::async(std::launch::async, []() -> std::shared_ptr<void> { return Glassier::Platform::GpuDevice::Shared(nullptr); });
 }
 
 void CardLock(AVBufferRef* context, bool lock) {
