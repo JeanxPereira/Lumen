@@ -5,6 +5,9 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
@@ -18,6 +21,7 @@ extern "C" {
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -61,6 +65,7 @@ public:
         if (fetched_ != nullptr) av_frame_free(&fetched_);
         if (scale_ != nullptr) sws_freeContext(scale_);
         if (resample_ != nullptr) swr_free(&resample_);
+        DropTempo();
         if (video_ != nullptr) avcodec_free_context(&video_);
         if (sound_ != nullptr) avcodec_free_context(&sound_);
         if (file_ != nullptr) avformat_close_input(&file_);
@@ -134,6 +139,20 @@ public:
         }
         room_.notify_all();
     }
+    void SetRate(double rate) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            rateAsked_ = std::max(rate, 0.5);
+            if (!thread_.joinable()) rate_ = rateAsked_;   // before the start: the first sound is already at it
+            if (seek_ || !thread_.joinable()) return;      // a seek on its way takes the speed with it
+            seek_ = Clock();
+        }
+        room_.notify_all();
+    }
+    double Rate() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return rateAsked_;
+    }
     bool Ended() const override {
         std::lock_guard<std::mutex> lock(mutex_);
         return done_ && pictures_.empty() && Sound() == 0;
@@ -161,7 +180,7 @@ public:
         if (pictures_.empty()) return std::nullopt;
         if (!shown_ || fresh_) return 0.0;
         if (paused_) return std::nullopt;
-        return std::max(0.0, pictures_.front()->seconds - const_cast<Film*>(this)->Clock());
+        return std::max(0.0, pictures_.front()->seconds - const_cast<Film*>(this)->Clock()) / rate_;
     }
 
 private:
@@ -233,7 +252,7 @@ private:
             // By the device's play head from the first sound's time; when the sound is over, the steady clock goes on from there.
             const bool over = done_ && Sound() == 0;
             if (!over) {
-                if (soundStart_) clock_ = std::max(clock_, *soundStart_ + audio_->Heard() - heardAtStart_);
+                if (soundStart_) clock_ = std::max(clock_, *soundStart_ + (audio_->Heard() - heardAtStart_) * rate_);
                 clockAt_ = now;
                 return clock_;
             }
@@ -243,7 +262,7 @@ private:
             clockAt_ = now;
             return clock_;
         }
-        if (!paused_) clock_ += now - clockAt_;
+        if (!paused_) clock_ += (now - clockAt_) * rate_;
         clockAt_ = now;
         return clock_;
     }
@@ -315,6 +334,7 @@ private:
         if (video_ != nullptr) avcodec_flush_buffers(video_);
         if (sound_ != nullptr) avcodec_flush_buffers(sound_);
         if (resample_ != nullptr) swr_free(&resample_);
+        DropTempo();
         from_ = to;
         lastPicture_ = to;
         std::lock_guard<std::mutex> lock(mutex_);
@@ -324,6 +344,7 @@ private:
         if (audio_) heardAtStart_ = audio_->Heard();
         clock_ = to, clockAt_ = Now();
         anchored_ = true, done_ = false, fresh_ = true;
+        rate_ = rateAsked_;
     }
 
     void Decode(AVCodecContext* context, const AVPacket* packet, AVFrame* frame, bool picture) {
@@ -468,9 +489,70 @@ private:
         if (made <= 0) return;
         const double at = SecondsOf(frame, soundIndex_, start_);
         if (at + static_cast<double>(frame->nb_samples) / std::max(frame->sample_rate, 1) <= from_) return;   // before the place a seek asked for
+        double rate = 1.0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!soundStart_) soundStart_ = at;
+            rate = rate_;
+        }
+        const float* samples = mixed_.data();
+        std::size_t count = static_cast<std::size_t>(made) * Audio::kChannels;
+        if (rate != 1.0) {
+            if (!Tempo(rate, made)) return;
+            samples = paced_.data(), count = paced_.size();
+        }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!soundStart_) soundStart_ = at;
-        ring_.insert(ring_.end(), mixed_.begin(), mixed_.begin() + static_cast<std::ptrdiff_t>(made) * Audio::kChannels);
+        ring_.insert(ring_.end(), samples, samples + count);
+    }
+
+    // The sound in mixed_ (`made` stereo samples) at another speed and its own pitch, into paced_: FFmpeg's atempo filter, which
+    // answers with what it has ready (less or more than it was given). False when the filter cannot be made.
+    bool Tempo(double rate, int made) {
+        if (tempo_ == nullptr) {
+            tempo_ = avfilter_graph_alloc();
+            char source[128], speed[48];
+            std::snprintf(source, sizeof source, "sample_rate=%d:sample_fmt=flt:channel_layout=stereo:time_base=1/%d", Audio::kRate, Audio::kRate);
+            std::snprintf(speed, sizeof speed, "tempo=%d.%04d", static_cast<int>(rate), static_cast<int>(std::lround((rate - std::floor(rate)) * 10000.0)));
+            AVFilterContext* pace = nullptr;
+            AVFilterContext* shape = nullptr;
+            const bool made_ = tempo_ != nullptr &&
+                               avfilter_graph_create_filter(&tempoIn_, avfilter_get_by_name("abuffer"), "in", source, nullptr, tempo_) >= 0 &&
+                               avfilter_graph_create_filter(&pace, avfilter_get_by_name("atempo"), "pace", speed, nullptr, tempo_) >= 0 &&
+                               avfilter_graph_create_filter(&shape, avfilter_get_by_name("aformat"), "shape",
+                                                            "sample_fmts=flt:sample_rates=48000:channel_layouts=stereo", nullptr, tempo_) >= 0 &&
+                               avfilter_graph_create_filter(&tempoOut_, avfilter_get_by_name("abuffersink"), "out", nullptr, nullptr, tempo_) >= 0 &&
+                               avfilter_link(tempoIn_, 0, pace, 0) >= 0 && avfilter_link(pace, 0, shape, 0) >= 0 &&
+                               avfilter_link(shape, 0, tempoOut_, 0) >= 0 && avfilter_graph_config(tempo_, nullptr) >= 0;
+            if (!made_) {
+                DropTempo();
+                return false;
+            }
+            tempoAt_ = 0;
+        }
+        AVFrame* in = av_frame_alloc();
+        const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        in->format = AV_SAMPLE_FMT_FLT, in->sample_rate = Audio::kRate, in->nb_samples = made, in->pts = tempoAt_;
+        av_channel_layout_copy(&in->ch_layout, &stereo);
+        paced_.clear();
+        if (av_frame_get_buffer(in, 0) >= 0) {
+            std::memcpy(in->data[0], mixed_.data(), static_cast<std::size_t>(made) * Audio::kChannels * sizeof(float));
+            tempoAt_ += made;
+            if (av_buffersrc_add_frame(tempoIn_, in) >= 0) {
+                AVFrame* out = av_frame_alloc();
+                while (av_buffersink_get_frame(tempoOut_, out) >= 0) {
+                    const float* data = reinterpret_cast<const float*>(out->data[0]);
+                    paced_.insert(paced_.end(), data, data + static_cast<std::ptrdiff_t>(out->nb_samples) * Audio::kChannels);
+                    av_frame_unref(out);
+                }
+                av_frame_free(&out);
+            }
+        }
+        av_frame_free(&in);
+        return true;
+    }
+    void DropTempo() {
+        if (tempo_ != nullptr) avfilter_graph_free(&tempo_);
+        tempoIn_ = tempoOut_ = nullptr;
     }
 
     AVFormatContext* file_ = nullptr;
@@ -478,6 +560,11 @@ private:
     AVCodecContext* sound_ = nullptr;
     SwsContext* scale_ = nullptr;
     SwrContext* resample_ = nullptr;
+    AVFilterGraph* tempo_ = nullptr;        // the decoding thread's: the sound's speed
+    AVFilterContext* tempoIn_ = nullptr;
+    AVFilterContext* tempoOut_ = nullptr;
+    std::int64_t tempoAt_ = 0;
+    std::vector<float> paced_;
     AVFrame* scratch_ = nullptr;
     AVFrame* fetched_ = nullptr;
     AVBufferRef* card_ = nullptr;
@@ -502,6 +589,7 @@ private:
     std::optional<double> soundStart_;
     double clock_ = 0.0, clockAt_ = 0.0;
     std::optional<double> seek_;
+    double rate_ = 1.0, rateAsked_ = 1.0;   // the speed of what is decoded now, and the one asked for (taken at the next jump)
     double heardAtStart_ = 0.0;   // the output's count when the sound now playing began
     bool anchored_ = false, paused_ = false, done_ = false, stop_ = false;
     bool fresh_ = false;          // a seek's first picture shows whatever the clock says

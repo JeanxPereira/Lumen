@@ -6,6 +6,7 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ControlParts.h>
+#include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Components/PlayerControls.h>
 #include <Glassier/Components/ProgressIndicator.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -18,6 +19,8 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 #include <string>
 
 namespace Lumen {
@@ -26,33 +29,61 @@ class Controls {
 public:
     Controls(std::shared_ptr<Media> media, std::filesystem::path assets) : media_(std::move(media)), assets_(std::move(assets)) {}
 
-    // The controls' layer for a body, as they are now.
-    Glassier::Render::Layer* Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, std::string* error) {
+    // The controls' layers for a body, as they are now, bottom first: the controls, then the speed menu over them. Empty and *error on
+    // a failure.
+    std::span<Glassier::Render::Layer* const> Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale,
+                                                     Glassier::Appearance appearance, std::string* error) {
         using namespace Glassier;
         if (!layers_) {
             layers_ = std::make_unique<Components::ControlLayers>();
-            if (!layers_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return nullptr;
+            if (!layers_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
             measure_ = Components::MakeSystemLabelMeasure(Asset::SystemFont(assets_), error, assets_);
-            if (!measure_) return nullptr;
+            if (!measure_) return {};
+            menus_ = std::make_unique<Components::MenuOverlay>();
+            if (!menus_->Prepare(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
         }
         const double now = Now();
+        if (speeds_ && layout_.barShown) {
+            asked_ = Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
+            asked_->pressed = false, speeds_ = false;
+        }
+        if (asked_) {
+            menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
+            asked_.reset();
+        }
+        menus_->Step(now);
+        // The controls stay while their menu is open.
+        if (menus_->Open()) visibility_.PointerMoved(now);
         visibility_.Advance(now);
         Follow(now);
         body_ = body;
         const Components::PlayerControlsScene scene = Components::MakePlayerControls(Model(now), body, scale, measure_.get());
         layout_ = scene.layout;
         layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
-        return &layers_->Root();
+        menus_->Update(renderer.Layers(), body, scale);
+        order_ = {&layers_->Root(), &menus_->Root()};
+        return order_;
     }
-    void Release() { layers_.reset(), measure_.reset(); }
+    void Release() {
+        if (menus_) menus_->Release();
+        menus_.reset(), layers_.reset(), measure_.reset();
+    }
     // The controls held shown, for a check with no pointer.
     void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
+    // The speed menu opened as its button would, for a check with no pointer.
+    void AskSpeeds() { speeds_ = true; }
 
     // True when a frame is wanted.
     bool Pointer(const Glassier::Platform::PointerEvent& event) {
         using Type = Glassier::Platform::PointerEvent::Type;
         const double now = Now();
         const Glassier::Point at = event.position;
+        const Glassier::Runtime::PointerPhase phase = phases_.Of(event);
+        // An open menu takes every event.
+        if (menus_ && menus_->Open()) {
+            menus_->OnPointer(phase, at, now);
+            return true;
+        }
         if (event.type == Type::Leave || event.type == Type::Cancel) {
             if (event.type == Type::Cancel) EndPress(at, false);
             visibility_.PointerExited();
@@ -73,6 +104,9 @@ public:
                 if (!caught) media_->Seek(*scrub_ * media_->Duration());
                 visibility_.SetScrubbing(true);
                 fadeFrom_ = Transport(now), fadeTo_ = 0.0, fadeAt_ = now;
+            } else if (layout_.barShown && In(layout_.auxiliary, at)) {
+                // The speed button opens its menu at the press; the release may choose in it.
+                asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
             } else if (InCircle(layout_.play, at)) {
                 press_ = Press::Play;
             } else if (layout_.transport.skips && InCircle(layout_.skipBack, at)) {
@@ -92,6 +126,10 @@ public:
     // True when the key was taken.
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) {
         using Glassier::Runtime::Key;
+        if (menus_ && menus_->Open()) {
+            menus_->OnKey(key, phase, Now());
+            return true;
+        }
         const bool down = phase == Glassier::Runtime::KeyPhase::Down;
         const bool optionAlone = modifiers.option && !modifiers.shift && !modifiers.control;
         switch (key) {
@@ -118,7 +156,7 @@ public:
     bool Moving() const {
         const double now = Now();
         return now - fadeAt_ < Glassier::Components::PlayerScrubFadeDuration || now - shownAt_ < Glassier::Components::PlayerControlsFadeDuration ||
-               shown_ != visibility_.Shown();
+               shown_ != visibility_.Shown() || asked_.has_value() || (menus_ && menus_->NeedsFrame());
     }
     std::optional<double> Wake() const {
         if (const std::optional<double> deadline = visibility_.Deadline()) return std::max(*deadline - Now(), 0.0);
@@ -190,10 +228,14 @@ private:
     Glassier::Size body_;
     Press press_ = Press::None;
     double grab_ = 0.0;
-    bool resume_ = false, held_ = false;
+    bool resume_ = false, held_ = false, speeds_ = false;
     std::optional<double> scrub_;
     double fadeFrom_ = 1.0, fadeTo_ = 1.0, fadeAt_ = -1e9;
     std::unique_ptr<Glassier::Components::LabelMeasure> measure_;
+    std::unique_ptr<Glassier::Components::MenuOverlay> menus_;
+    std::optional<Glassier::Components::MenuRequest> asked_;
+    Glassier::Platform::PressPhases phases_;
+    std::vector<Glassier::Render::Layer*> order_;
     bool shown_ = false;
     double shownAt_ = -1e9, opacityFrom_ = 0.0;
 };

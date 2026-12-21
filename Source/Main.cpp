@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -14,14 +14,18 @@
 #include <GlassierApp/Window.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -64,10 +68,13 @@ int Run(int argc, char** argv) {
     const auto black = std::make_shared<Render::Layer>();
     const auto controls = std::make_shared<Lumen::Controls>(media, resources);
     if (arguments.Has("--controls")) controls->Hold();
+    if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
+    if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
+    const double began = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
     const auto frames = std::make_shared<int>(0);
-    content.layers = [media, video, black, controls, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance, std::string* why) {
+    content.layers = [media, video, black, controls, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* why) {
         if (capture && ++*frames == 100) {
             Image drawn;
             std::string failure;
@@ -80,9 +87,10 @@ int Run(int argc, char** argv) {
         media->Begin(Lumen::CardDeviceOf(renderer));
         const Size shown = video->Fit(body, {static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())});
         if (!video->Show(renderer, media->Frame(), {shown.width * scale, shown.height * scale}, why)) return false;
-        Render::Layer* const over = controls->Update(renderer, body, scale, why);
-        if (over == nullptr) return false;
-        Render::Layer* const order[] = {black.get(), &video->Root(), over};
+        const std::span<Render::Layer* const> over = controls->Update(renderer, body, scale, appearance, why);
+        if (over.empty()) return false;
+        std::vector<Render::Layer*> order{black.get(), &video->Root()};
+        order.insert(order.end(), over.begin(), over.end());
         Components::ArrangeSublayers(parent, order);
         return true;
     };
@@ -131,7 +139,11 @@ int Run(int argc, char** argv) {
     pacing->stop = true;
     pacer.join();
     if (code != 0) App::ReportFailure("Lumen", error);
-    if (arguments.Has("--timing")) Timing::PrintTable(stderr);
+    if (arguments.Has("--timing")) {
+        const double lasted = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - began;
+        std::fprintf(stderr, "Lumen: the film was at %.2f s after %.2f s, at a speed of %g\n", media->Position(), lasted, media->Rate());
+        Timing::PrintTable(stderr);
+    }
     return code;
 }
 

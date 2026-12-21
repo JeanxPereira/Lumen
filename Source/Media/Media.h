@@ -64,6 +64,9 @@ public:
     // or not.
     virtual void Seek(double seconds) = 0;
     // Everything was read, shown and heard.
+    // The playing's speed, 1 the film's own: the pictures follow it and the sound keeps its pitch. From 0.5 up.
+    virtual void SetRate(double rate) = 0;
+    virtual double Rate() const = 0;
     virtual bool Ended() const = 0;
     // Where the playing is, in seconds from the file's start.
     virtual double Position() const = 0;

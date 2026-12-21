@@ -1,4 +1,4 @@
-# FFmpeg as the imported target `FFmpeg` (avformat, avcodec, swscale, swresample, avutil), LGPL, shared.
+# FFmpeg as the imported target `FFmpeg` (avformat, avcodec, avfilter, swscale, swresample, avutil), LGPL, shared.
 #
 # Windows: a pinned build of the 8.1 branch from BtbN/FFmpeg-Builds, checked by its hash. Linux: the system's, by pkg-config.
 # ffmpeg_copy_runtime(<target>) puts the libraries beside the program where the system does not find them itself.
@@ -13,7 +13,7 @@ if(WIN32)
     FetchContent_MakeAvailable(ffmpeg_prebuilt)
     set(FFMPEG_ROOT "${ffmpeg_prebuilt_SOURCE_DIR}" CACHE INTERNAL "")
     target_include_directories(FFmpeg SYSTEM INTERFACE "${FFMPEG_ROOT}/include")
-    foreach(library avformat avcodec swscale swresample avutil)
+    foreach(library avformat avcodec avfilter swscale swresample avutil)
         target_link_libraries(FFmpeg INTERFACE "${FFMPEG_ROOT}/lib/${library}.lib")
     endforeach()
     function(ffmpeg_copy_runtime target)
@@ -24,7 +24,7 @@ if(WIN32)
     endfunction()
 else()
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFMPEG_SYSTEM REQUIRED IMPORTED_TARGET libavformat libavcodec libswscale libswresample libavutil)
+    pkg_check_modules(FFMPEG_SYSTEM REQUIRED IMPORTED_TARGET libavformat libavcodec libavfilter libswscale libswresample libavutil)
     target_link_libraries(FFmpeg INTERFACE PkgConfig::FFMPEG_SYSTEM)
     function(ffmpeg_copy_runtime target)
     endfunction()
