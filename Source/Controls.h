@@ -75,6 +75,23 @@ public:
         }
         const Components::PlayerControlsScene scene = Components::MakePlayerControls(Model(now), body, scale, measure_.get());
         layout_ = scene.layout;
+        if (adaptive_) {
+            // Lumen's own: AVKit turns the adaptation of its glasses off; with --adaptive the regular ones follow the film behind them.
+            std::vector<Components::ControlGlass> glasses = scene.glasses;
+            for (Components::ControlGlass& glass : glasses)
+                if (glass.shape.configuration.Variant == Material::Recipe::GlassVariant::Regular)
+                    glass.shape.configuration.Options |= Material::Recipe::GlassOptionAdaptive;
+            layers_->SetTime(now);
+            layers_->Update(renderer.Layers(), scene.parts, glasses, body, scale);
+            for (std::size_t i = 0; i < glasses.size(); ++i) {
+                const std::optional<float> luminance = layers_->AdaptedLuminance(i);
+                if (luminance && (i >= seen_.size() || seen_[i] != *luminance)) {
+                    seen_.resize(std::max(seen_.size(), i + 1), -1.0f), seen_[i] = *luminance;
+                    std::fprintf(stderr, "Lumen: glass %zu luminance %.5f, %s\n", i, *luminance,
+                                 layers_->Adapted(i) == Appearance::Dark ? "dark" : "light");
+                }
+            }
+        } else
         layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
         symbols_->Update(renderer.Layers(), scene.symbols, {}, body, scale);
         menus_->Update(renderer.Layers(), body, scale);
@@ -97,6 +114,7 @@ public:
         menus_.reset(), layers_.reset(), symbols_.reset(), measure_.reset();
     }
     // The window's host, for the full screen button; null as it goes.
+    void SetAdaptive(bool adaptive) { adaptive_ = adaptive; }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
     // The safe area's top: the title bar's height in a window, none in full screen.
     void SetTitleBar(double height) { titleBar_ = height; }
@@ -341,6 +359,8 @@ private:
         asked_.reset();
     }
     bool popupFlags_ = false;
+    bool adaptive_ = false;
+    std::vector<float> seen_;
     bool MenuOpen() const { return (menus_ && menus_->Open()) || (popups_ && popups_->Open()); }
     std::unique_ptr<Glassier::Platform::MenuHost> popups_;
     Glassier::Appearance appearance_ = Glassier::Appearance::Dark;

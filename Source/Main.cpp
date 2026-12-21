@@ -152,6 +152,7 @@ int Run(int argc, char** argv) {
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (arguments.Has("--scrub")) controls->tv.HoldScrub();
     if (arguments.Has("--popups")) controls->PopupFlags();
+    if (arguments.Has("--adaptive")) controls->av.SetAdaptive(true);
     if (arguments.Has("--audio")) controls->Hold(), controls->AskTracks();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
