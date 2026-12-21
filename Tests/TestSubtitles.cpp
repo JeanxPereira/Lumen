@@ -1,8 +1,12 @@
 #include "Captions.h"
 #include "Media/Subtitles.h"
 
+#include <Glassier/Platform/Preferences.h>
+
 #include <doctest/doctest.h>
 
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -85,15 +89,15 @@ TEST_CASE("Captions: a line breaks at its last space that fits, and inside a wor
     CHECK(CaptionLines("\xC3\xA9\xC3\xA9", 10.0, 13.0, 1.0, measure) == std::vector<std::string>{"\xC3\xA9", "\xC3\xA9"});
 }
 
-TEST_CASE("Captions: the box holds every line at the bottom of nine tenths of the picture, over the controls when they show") {
+TEST_CASE("Captions: the box holds its lines at the bottom of nine tenths of the picture, or over the lowest line allowed") {
     const Fixed measure;
-    const std::vector<std::shared_ptr<const Subtitle>> cues{Cue(0.0, 1.0, "first"), Cue(0.0, 1.0, "the second")};
+    const std::vector<std::shared_ptr<const Subtitle>> cues{Cue(0.0, 1.0, "first\nthe second")};
     const Glassier::Rect film{0.0, 0.0, 1000.0, 600.0};
     const auto parts = CaptionParts(cues, film, 600.0, 1.0, measure);
     REQUIRE(parts.size() == 3);
     CHECK(parts[1].text == "first");
-    CHECK(parts[0].frame.y + parts[0].frame.height == 570.0);
-    CHECK(parts[0].frame.x == 444.0);
+    CHECK(parts[0].frame.y + parts[0].frame.height == doctest::Approx(570.0));
+    CHECK(parts[0].frame.x == doctest::Approx(444.0));
     CHECK(parts[0].frame.width == 112.0);
     CHECK(parts[0].frame.height == 46.0);
     CHECK(parts[2].frame.x == doctest::Approx(450.0));
@@ -103,4 +107,52 @@ TEST_CASE("Captions: the box holds every line at the bottom of nine tenths of th
     const auto lifted = CaptionParts(cues, film, 500.0, 1.0, measure);
     CHECK(lifted[0].frame.y + lifted[0].frame.height == doctest::Approx(500.0));
     CHECK(CaptionParts({}, film, 600.0, 1.0, measure).empty());
+}
+
+TEST_CASE("Captions: cues that show together have a box each, the earliest at the bottom and the later ones standing on it") {
+    const Fixed measure;
+    const std::vector<std::shared_ptr<const Subtitle>> cues{Cue(0.0, 2.0, "first"), Cue(1.0, 2.0, "the second")};
+    const auto parts = CaptionParts(cues, {0.0, 0.0, 1000.0, 600.0}, 600.0, 1.0, measure);
+    REQUIRE(parts.size() == 4);
+    CHECK(parts[1].text == "first");
+    CHECK(parts[0].frame.y + parts[0].frame.height == doctest::Approx(570.0));
+    CHECK(parts[3].text == "the second");
+    CHECK(parts[2].frame.y + parts[2].frame.height == doctest::Approx(parts[0].frame.y));
+}
+
+TEST_CASE("Captions: a style with no box has a band for each line, or an outline under each") {
+    const Fixed measure;
+    const std::vector<std::shared_ptr<const Subtitle>> cues{Cue(0.0, 1.0, "first\nthe second")};
+    const Glassier::Rect film{0.0, 0.0, 1000.0, 600.0};
+    const auto classic = CaptionParts(cues, film, 600.0, 1.0, measure, CaptionStyle::Classic);
+    REQUIRE(classic.size() == 4);
+    CHECK(classic[0].text.empty());
+    CHECK(classic[1].frame.y == doctest::Approx(classic[3].frame.y));
+    CHECK(classic[1].frame.width == doctest::Approx(classic[3].frame.width));
+    CHECK(classic[3].monospaced);
+    const auto outline = CaptionParts(cues, film, 600.0, 1.0, measure, CaptionStyle::OutlineText);
+    REQUIRE(outline.size() == 4);
+    CHECK(outline[1].stroke > 0.0);
+    CHECK(outline[1].text == outline[3].text);
+    CHECK(outline[3].stroke == 0.0);
+    const auto large = CaptionParts(cues, film, 600.0, 1.0, measure, CaptionStyle::LargeText);
+    CHECK(large[1].pointSize == doctest::Approx(classic[3].pointSize * 1.5));
+}
+
+TEST_CASE("Captions: the style taken is kept in the user's defaults by its profile") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "LumenTestPreferences";
+    std::filesystem::create_directories(folder);
+#ifdef _WIN32
+    _putenv_s("GLASSIER_PREFERENCES", folder.string().c_str());
+#else
+    setenv("GLASSIER_PREFERENCES", folder.c_str(), 1);
+#endif
+    REQUIRE(Glassier::Platform::Preferences::DomainFile("com.apple.mediaaccessibility").parent_path() == folder);
+    CHECK(ActiveCaptionStyle() == CaptionStyle::TransparentBackground);
+    SetActiveCaptionStyle(CaptionStyle::Classic);
+    CHECK(ActiveCaptionStyle() == CaptionStyle::Classic);
+    const auto saved = Glassier::Platform::Preferences::CopyValue("com.apple.mediaaccessibility", "MACaptionActiveProfile");
+    REQUIRE(saved);
+    CHECK(saved->text == "MACaptionProfile-Classic");
+    std::filesystem::remove_all(folder);
 }

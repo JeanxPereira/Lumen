@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --subtitles <track, on or off> chooses the subtitles, --subtitle-menu opens their menu, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list, --chapter-hover <row> shows a row as under the pointer), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --subtitles <track, on or off> chooses the subtitles, --subtitle-menu opens their menu, --subtitle-style <0 to 3> draws them with one of the caption styles for this run, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list, --chapter-hover <row> shows a row as under the pointer), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "Captions.h"
 #include "CommandLine.h"
@@ -183,7 +183,8 @@ int Run(int argc, char** argv) {
         std::optional<double> Wake() const { return *tvStyle ? tv.Wake() : av.Wake(); }
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
-        double CaptionInset() const { return *tvStyle ? tv.CaptionInset() : av.CaptionInset(); }
+        // AVKit does not move the captions for its controls (legibleContentInsets is its client's, zero unless set); the TV app does.
+        double CaptionInset() const { return *tvStyle ? tv.CaptionInset() : 0.0; }
         void AskSubtitles() { av.AskSubtitles(), tv.AskSubtitles(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void AskTracks() { tv.AskTracks(); }
@@ -209,6 +210,7 @@ int Run(int argc, char** argv) {
     if (const auto track = arguments.Value("--track")) media->SetSoundTrack(static_cast<std::size_t>(std::atoi(track->c_str())));
     if (const auto subtitles = arguments.Value("--subtitles"))
         media->SetSubtitles(*subtitles == "off" ? std::nullopt : *subtitles == "on" ? media->SubtitlesToShow() : std::optional<std::size_t>(static_cast<std::size_t>(std::max(std::atoi(subtitles->c_str()), 0))));
+    if (const auto look = arguments.Value("--subtitle-style")) Lumen::ShowCaptionStyle(static_cast<Lumen::CaptionStyle>(std::clamp(std::atoi(look->c_str()), 0, 3)));
     if (arguments.Has("--tracks")) {
         for (const Lumen::SoundTrack& track : media->SoundTracks()) std::fprintf(stderr, "track: '%s' '%s'\n", track.title.c_str(), track.language.c_str());
         const Components::SubtitleChoices choices = Lumen::SubtitleChoicesOf(*media);

@@ -32,5 +32,5 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 - Two styles of controls, AVKit's and the TV app's (Tab changes), with seeking, the sound and subtitle tracks, the speed and the
   chapters; the secondary button opens a menu with the same.
 - Subtitles: the file's own tracks, text or pictures, and the files beside it (`Film.srt`, `Film.pt-BR.srt`), drawn as macOS draws
-  them with its default caption profile. An ASS track shows its text alone, without its styles and places.
+  them with the caption style chosen in the subtitles menu (Transparent Background, Large Text, Classic, Outline Text). An ASS track shows its text alone, without its styles and places.
 - No rotation from the file's metadata, no HDR tone mapping, no sound on Linux.

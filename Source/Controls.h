@@ -125,11 +125,6 @@ public:
     // The speed menu opened as its button would, for a check with no pointer.
     void AskSpeeds() { speeds_ = true; }
     void AskSubtitles() { subtitles_ = true; }
-    // What the controls take of the window's bottom while they show, for the subtitles to stand over: AVKit leaves this to its client
-    // (legibleContentInsets). The bar and its margin on both sides, Lumen's choice.
-    double CaptionInset() const {
-        return visibility_.Shown() && layout_.barShown ? Glassier::Components::PlayerControlsBarHeight + 2.0 * Glassier::Components::PlayerControlsMargin : 0.0;
-    }
     // A menu asked by a flag opens in its own windows too, for a check.
     void PopupFlags() { popupFlags_ = true; }
     // A menu of the window's own (the context menu), shown over the controls.
