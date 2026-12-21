@@ -140,6 +140,7 @@ int Run(int argc, char** argv) {
         void Hold() { av.Hold(), tv.Hold(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void AskTracks() { tv.AskTracks(); }
+        void PopupFlags() { av.PopupFlags(), tv.PopupFlags(); }
         void SetHost(Platform::WindowHost* window) { host = window, av.SetHost(window), tv.SetHost(window); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
     };
@@ -150,6 +151,7 @@ int Run(int argc, char** argv) {
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (arguments.Has("--scrub")) controls->tv.HoldScrub();
+    if (arguments.Has("--popups")) controls->PopupFlags();
     if (arguments.Has("--audio")) controls->Hold(), controls->AskTracks();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
@@ -170,6 +172,12 @@ int Run(int argc, char** argv) {
             std::string failure;
             if (!renderer.ReadBack(drawn, &failure) || !SavePng(drawn, std::filesystem::path(*capture).wstring()))
                 std::fprintf(stderr, "Lumen: the capture was not written: %s\n", failure.c_str());
+            // With a menu in its own window, that window's picture beside the capture.
+            if (controls->host != nullptr)
+                if (Platform::WindowRenderer* const popup = controls->host->PopupRenderer(0, &failure)) {
+                    Image menu;
+                    if (popup->ReadBack(menu, &failure)) SavePng(menu, (std::filesystem::path(*capture).replace_extension(".popup.png")).wstring());
+                }
         }
         black->SetBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
         Components::SetLayerFrame(*black, {0.0, 0.0, body.width, body.height});

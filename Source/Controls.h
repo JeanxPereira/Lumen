@@ -10,6 +10,7 @@
 #include <Glassier/Components/GlassInteraction.h>
 #include <Glassier/Material/Glow/GlowTreeLayers.h>
 #include <Glassier/Components/MenuOverlay.h>
+#include <Glassier/Platform/MenuHost.h>
 #include <Glassier/Components/PlayerControls.h>
 #include <Glassier/Components/ProgressIndicator.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -47,18 +49,20 @@ public:
             menus_ = std::make_unique<Components::MenuOverlay>();
             if (!menus_->Prepare(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
         }
+        appearance_ = appearance;
         const double now = Now();
         if (speeds_ && layout_.barShown) {
             asked_ = Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
             asked_->pressed = false, speeds_ = false;
         }
+        if (asked_ && popupFlags_) Popup();
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
             asked_.reset();
         }
         menus_->Step(now);
         // The controls stay while their menu is open.
-        if (menus_->Open()) visibility_.PointerMoved(now);
+        if (MenuOpen()) visibility_.PointerMoved(now);
         visibility_.Advance(now);
         Follow(now);
         body_ = body;
@@ -86,6 +90,8 @@ public:
     }
     void Release() {
         if (menus_) menus_->Release();
+        if (popups_) popups_->Release();
+        popups_.reset();
         if (symbols_) symbols_->Release();
         glows_.clear();
         menus_.reset(), layers_.reset(), symbols_.reset(), measure_.reset();
@@ -98,11 +104,24 @@ public:
     void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
     // The speed menu opened as its button would, for a check with no pointer.
     void AskSpeeds() { speeds_ = true; }
+    // A menu asked by a flag opens in its own windows too, for a check.
+    void PopupFlags() { popupFlags_ = true; }
     // A menu of the window's own (the context menu), shown over the controls.
-    void Ask(Glassier::Components::MenuRequest request) { asked_ = std::move(request); }
+    void Ask(Glassier::Components::MenuRequest request) {
+        const bool pressed = request.pressed;
+        asked_ = std::move(request);
+        if (pressed) Popup();
+    }
 
     // True when a frame is wanted.
     bool Pointer(const Glassier::Platform::PointerEvent& event) {
+        const bool taken = Handle(event);
+        Popup();   // a menu asked by the pointer opens in its own windows
+        return taken;
+    }
+
+private:
+    bool Handle(const Glassier::Platform::PointerEvent& event) {
         using Type = Glassier::Platform::PointerEvent::Type;
         const double now = Now();
         const Glassier::Point at = event.position;
@@ -174,6 +193,7 @@ public:
     }
 
     // True when the key was taken.
+public:
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) {
         using Glassier::Runtime::Key;
         if (menus_ && menus_->Open()) {
@@ -311,6 +331,19 @@ private:
         }
     }
 
+    // A menu in windows of its own over this one (Glassier's MenuHost), so it may leave the window; the film behind it is as it was
+    // when the menu came.
+    void Popup() {
+        if (!asked_ || host_ == nullptr || !measure_) return;
+        if (!popups_) popups_ = std::make_unique<Glassier::Platform::MenuHost>(*host_, Glassier::Asset::SystemFont(assets_), assets_);
+        std::string failure;
+        popups_->Show(std::move(*asked_), *measure_, appearance_, [](const std::function<void()>& run) { run(); }, &failure);
+        asked_.reset();
+    }
+    bool popupFlags_ = false;
+    bool MenuOpen() const { return (menus_ && menus_->Open()) || (popups_ && popups_->Open()); }
+    std::unique_ptr<Glassier::Platform::MenuHost> popups_;
+    Glassier::Appearance appearance_ = Glassier::Appearance::Dark;
     std::shared_ptr<Media> media_;
     std::filesystem::path assets_;
     std::unique_ptr<Glassier::Components::ControlLayers> layers_;

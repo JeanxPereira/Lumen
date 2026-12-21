@@ -8,6 +8,7 @@
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/MenuOverlay.h>
+#include <Glassier/Platform/MenuHost.h>
 #include <Glassier/Components/ProgressIndicator.h>
 #include <Glassier/Components/TvPlayerControls.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -41,15 +43,17 @@ public:
             menus_ = std::make_unique<Components::MenuOverlay>();
             if (!menus_->Prepare(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
         }
+        appearance_ = appearance;
         const double now = Now();
         if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(tracks_ ? 1 : 2), asked_->pressed = false, speeds_ = false, tracks_ = false;
+        if (asked_ && popupFlags_) Popup();
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
             asked_.reset();
         }
         menus_->Step(now);
         // The controls stay while their menu is open.
-        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), (menu_ > 0 ? SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now) : void());
+        if (open_ != MenuOpen()) open_ = MenuOpen(), visibility_.SetHeld(held_ || open_ || over_, now), (menu_ > 0 ? SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now) : void());
         visibility_.SetPlaying(!media_->Paused(), now);
         visibility_.Advance(now);
         if (shown_ != visibility_.Shown()) opacityFrom_ = Opacity(now), shown_ = visibility_.Shown(), shownAt_ = now;
@@ -69,11 +73,18 @@ public:
     }
     void Release() {
         if (menus_) menus_->Release();
-        menus_.reset(), layers_.reset(), measure_.reset();
+        if (popups_) popups_->Release();
+        popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
+    // A menu asked by a flag opens in its own windows too, for a check.
+    void PopupFlags() { popupFlags_ = true; }
     // A menu of the window's own (the context menu), shown over the controls.
-    void Ask(Glassier::Components::MenuRequest request) { asked_ = std::move(request), menu_ = 0; }
+    void Ask(Glassier::Components::MenuRequest request) {
+        const bool pressed = request.pressed;
+        asked_ = std::move(request), menu_ = 0;
+        if (pressed) Popup();
+    }
     void AskTracks() { speeds_ = true, tracks_ = true; }
     // The timeline held as a scrub holds it, for a capture.
     void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }
@@ -82,6 +93,13 @@ public:
     void Hold() { held_ = true, visibility_.SetHeld(true, Now()); }
 
     bool Pointer(const Glassier::Platform::PointerEvent& event) {
+        const bool taken = Handle(event);
+        Popup();   // a menu asked by the pointer opens in its own windows
+        return taken;
+    }
+
+private:
+    bool Handle(const Glassier::Platform::PointerEvent& event) {
         using Type = Glassier::Platform::PointerEvent::Type;
         namespace C = Glassier::Components;
         const double now = Now();
@@ -137,6 +155,7 @@ public:
         return true;
     }
 
+public:
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) {
         using Glassier::Runtime::Key;
         const bool down = phase == Glassier::Runtime::KeyPhase::Down;
@@ -299,6 +318,19 @@ private:
         return model;
     }
 
+    // A menu in windows of its own over this one (Glassier's MenuHost), so it may leave the window; the film behind it is as it was
+    // when the menu came.
+    void Popup() {
+        if (!asked_ || host_ == nullptr || !measure_) return;
+        if (!popups_) popups_ = std::make_unique<Glassier::Platform::MenuHost>(*host_, Glassier::Asset::SystemFont(assets_), assets_);
+        std::string failure;
+        popups_->Show(std::move(*asked_), *measure_, appearance_, [](const std::function<void()>& run) { run(); }, &failure);
+        asked_.reset();
+    }
+    bool popupFlags_ = false;
+    bool MenuOpen() const { return (menus_ && menus_->Open()) || (popups_ && popups_->Open()); }
+    std::unique_ptr<Glassier::Platform::MenuHost> popups_;
+    Glassier::Appearance appearance_ = Glassier::Appearance::Dark;
     std::shared_ptr<Media> media_;
     std::filesystem::path assets_;
     std::unique_ptr<Glassier::Components::ControlLayers> layers_;
