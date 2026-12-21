@@ -87,7 +87,7 @@ int Run(int argc, char** argv) {
         std::optional<double> Wake() const { return useTv ? tv.Wake() : av.Wake(); }
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
-        void AskSpeeds() { av.AskSpeeds(); }
+        void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void SetHost(Platform::WindowHost* host) { av.SetHost(host), tv.SetHost(host); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
     };

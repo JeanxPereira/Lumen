@@ -7,6 +7,7 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ControlParts.h>
+#include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Components/ProgressIndicator.h>
 #include <Glassier/Components/TvPlayerControls.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -29,7 +30,7 @@ class TvControls {
 public:
     TvControls(std::shared_ptr<Media> media, std::filesystem::path assets) : media_(std::move(media)), assets_(std::move(assets)) {}
 
-    std::span<Glassier::Render::Layer* const> Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, Glassier::Appearance,
+    std::span<Glassier::Render::Layer* const> Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, Glassier::Appearance appearance,
                                                      std::string* error) {
         using namespace Glassier;
         if (!layers_) {
@@ -37,8 +38,18 @@ public:
             if (!layers_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
             measure_ = Components::MakeSystemLabelMeasure(Asset::SystemFont(assets_), error, assets_);
             if (!measure_) return {};
+            menus_ = std::make_unique<Components::MenuOverlay>();
+            if (!menus_->Prepare(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
         }
         const double now = Now();
+        if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(), asked_->pressed = false, speeds_ = false;
+        if (asked_) {
+            menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
+            asked_.reset();
+        }
+        menus_->Step(now);
+        // The controls stay while their menu is open.
+        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), SetFill(1, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now);
         visibility_.SetPlaying(!media_->Paused(), now);
         visibility_.Advance(now);
         if (shown_ != visibility_.Shown()) opacityFrom_ = Opacity(now), shown_ = visibility_.Shown(), shownAt_ = now;
@@ -48,10 +59,15 @@ public:
         const Components::TvControlsScene scene = Components::MakeTvControls(Model(now), body, scale, measure_.get());
         layout_ = scene.layout;
         layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
-        order_ = {&layers_->Root()};
+        menus_->Update(renderer.Layers(), body, scale);
+        order_ = {&layers_->Root(), &menus_->Root()};
         return order_;
     }
-    void Release() { layers_.reset(), measure_.reset(); }
+    void Release() {
+        if (menus_) menus_->Release();
+        menus_.reset(), layers_.reset(), measure_.reset();
+    }
+    void AskSpeeds() { speeds_ = true; }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
     void SetTitleBar(double height) { titleBar_ = height; }
     void Hold() { held_ = true, visibility_.SetHeld(true, Now()); }
@@ -61,26 +77,38 @@ public:
         namespace C = Glassier::Components;
         const double now = Now();
         const Glassier::Point at = event.position;
+        const Glassier::Runtime::PointerPhase phase = phases_.Of(event);
+        // An open menu takes every event.
+        if (menus_ && menus_->Open()) {
+            menus_->OnPointer(phase, at, now);
+            return true;
+        }
         if (event.type == Type::Leave || event.type == Type::Cancel) {
             if (event.type == Type::Cancel) EndPress(at, false);
             visibility_.PointerExited();
+            Hover(std::nullopt, now);
             return true;
         }
         const bool was = visibility_.Shown();
         visibility_.PointerMoved(at, now, !media_->Paused());
+        Hover(at, now);
         if (event.type == Type::Down && event.button == 0 && was) {
             if (In(layout_.thumb, at) || In(layout_.bar, at)) {
-                press_ = Press::Timeline, grab_ = In(layout_.thumb, at) ? at.x - layout_.thumb.x : C::TvThumbWidth * 0.5;
+                press_ = Press::Timeline, grab_ = In(layout_.thumb, at) ? at.x - layout_.thumb.x : layout_.thumb.width * 0.5;
                 visibility_.SetHeld(true, now);   // no timer while the timeline is scrubbed
+                scrubFrom_ = Scrubbing(now), scrubTo_ = 1.0, scrubAt_ = now;
                 Scrub(at);
             } else if (In(layout_.volumeThumb, at) || In(layout_.volumeSlider, at)) {
-                press_ = Press::Volume, grab_ = In(layout_.volumeThumb, at) ? at.x - layout_.volumeThumb.x : C::TvThumbWidth * 0.5;
+                press_ = Press::Volume, grab_ = In(layout_.volumeThumb, at) ? at.x - layout_.volumeThumb.x : layout_.volumeThumb.width * 0.5;
                 media_->SetMuted(false);
                 media_->SetVolume(C::TvSliderValue(layout_.volumeSlider, at.x, grab_));
             } else if (In(layout_.volumeSymbol, at)) {
                 press_ = Press::Mute;
             } else if (InCircle(layout_.displayMode, at)) {
-                press_ = Press::FullScreen;
+                press_ = Press::FullScreen, SetFill(0, C::TvItemPressedFill, now);
+            } else if (InCircle(layout_.auxiliary, at)) {
+                // The menu opens at the press; the release may choose in it.
+                AskMenu();
             } else if (InCircle(layout_.play, at)) {
                 press_ = Press::Play, Depress(1, true);
             } else if (InCircle(layout_.skipBack, at)) {
@@ -101,6 +129,10 @@ public:
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) {
         using Glassier::Runtime::Key;
         const bool down = phase == Glassier::Runtime::KeyPhase::Down;
+        if (menus_ && menus_->Open()) {
+            menus_->OnKey(key, phase, Now());
+            return true;
+        }
         // The keys are taken with no modifier held.
         if (modifiers.option || modifiers.shift || modifiers.control) return false;
         if (key != Key::Space && key != Key::Left && key != Key::Right) return false;
@@ -114,6 +146,10 @@ public:
     bool Moving() const {
         const double now = Now();
         if (now - shownAt_ < Glassier::Components::TvControlsFadeDuration || shown_ != visibility_.Shown()) return true;
+        if (asked_.has_value() || (menus_ && menus_->NeedsFrame())) return true;
+        if (now - scrubAt_ < Glassier::Components::TvScrubFadeDuration) return true;
+        for (const Fill& fill : fills_)
+            if (now - fill.at < Glassier::Components::TvItemFillDuration) return true;
         for (const Button& button : buttons_)
             if (!button.scale.Settled() || !button.tint.Settled()) return true;
         return false;
@@ -130,6 +166,37 @@ private:
         Glassier::Runtime::Spring scale{{Glassier::Components::TvPressDuration, 1.0}, 0.0};
         Glassier::Runtime::Spring tint{{Glassier::Components::TvPressDuration, 1.0}, 0.0};
     };
+
+    // A toolbar item's white: from one opacity to another on easeInOut.
+    struct Fill {
+        double from = 0.0, to = 0.0, at = -1.0;
+        double Value(double now) const {
+            namespace C = Glassier::Components;
+            return from + (to - from) * std::clamp(C::TimingFunctionAt(C::EaseInEaseOutPoints, now - at, C::TvItemFillDuration), 0.0, 1.0);
+        }
+    };
+    void SetFill(int index, double to, double now) {
+        Fill& fill = fills_[index];
+        if (fill.to == to) return;
+        fill = {fill.Value(now), to, now};
+    }
+    // The pointer over the items: 0.1 of white on the one under it, none on the others; a pressed or open one keeps its own.
+    void Hover(std::optional<Glassier::Point> at, double now) {
+        namespace C = Glassier::Components;
+        const bool over[2] = {at && visibility_.Shown() && InCircle(layout_.displayMode, *at), at && visibility_.Shown() && InCircle(layout_.auxiliary, *at)};
+        if (press_ != Press::FullScreen) SetFill(0, over[0] ? C::TvItemHoverFill : 0.0, now);
+        if (!open_ && !asked_) SetFill(1, over[1] ? C::TvItemHoverFill : 0.0, now);
+        // The pointer over the upper HUD's controls holds the controls up; leaving them starts the timer again.
+        const bool upper = at && visibility_.Shown() && (In(layout_.displayMode, *at) || In(layout_.volume, *at));
+        if (upper != over_) over_ = upper, visibility_.SetHeld(held_ || over_ || open_ || press_ == Press::Timeline, now);
+    }
+    double Scrubbing(double now) const {
+        namespace C = Glassier::Components;
+        return scrubFrom_ + (scrubTo_ - scrubFrom_) * std::clamp(C::TimingFunctionAt(C::EaseInEaseOutPoints, now - scrubAt_, C::TvScrubFadeDuration), 0.0, 1.0);
+    }
+    void AskMenu() {
+        asked_ = Glassier::Components::TvSpeedMenu(media_->Rate(), layout_.auxiliary, !layout_.description.auxiliaryFull, [media = media_](double rate) { media->SetRate(rate); });
+    }
 
     static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static bool In(const Glassier::Rect& r, Glassier::Point p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
@@ -160,12 +227,14 @@ private:
     void Skip(double direction) { media_->Seek(std::clamp(media_->Position() + direction * Glassier::Components::TvSkipSeconds, 0.0, media_->Duration())); }
     void EndPress(Glassier::Point at, bool act) {
         const Press press = std::exchange(press_, Press::None);
+        if (press == Press::FullScreen) SetFill(0, act && InCircle(layout_.displayMode, at) ? Glassier::Components::TvItemHoverFill : 0.0, Now());
         if (press == Press::Play) Depress(1, false);
         if (press == Press::Back) Depress(0, false);
         if (press == Press::Forward) Depress(2, false);
         if (press == Press::Timeline) {
             scrub_.reset();
-            visibility_.SetHeld(held_, Now());
+            scrubFrom_ = Scrubbing(Now()), scrubTo_ = 0.0, scrubAt_ = Now();
+            visibility_.SetHeld(held_ || over_, Now());
         } else if (!act) {
             return;
         } else if (press == Press::Play && InCircle(layout_.play, at)) {
@@ -176,6 +245,7 @@ private:
             Skip(1.0);
         } else if (press == Press::Mute && In(layout_.volumeSymbol, at)) {
             media_->SetMuted(!media_->Muted());
+            visibility_.Show(Now(), !media_->Paused());   // the click restarts the timer
         } else if (press == Press::FullScreen && InCircle(layout_.displayMode, at)) {
             if (host_ != nullptr) host_->ToggleFullScreen();
         }
@@ -186,11 +256,13 @@ private:
         model.value = scrub_ ? *scrub_ : Value();
         model.length = media_->Duration();
         model.opacity = Opacity(now);
+        model.scrubbing = Scrubbing(now);
         model.fullScreen = host_ != nullptr && host_->IsFullScreen();
         model.top = model.fullScreen ? 0.0 : titleBar_;
         model.sound = media_->HasSound();
         model.volume = media_->Volume(), model.muted = media_->Muted();
         for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value(), model.pressedTint[i] = std::clamp(buttons_[i].tint.Value(), 0.0, 1.0);
+        for (int i = 0; i < 2; ++i) model.itemFill[i] = fills_[i].Value(now);
         return model;
     }
 
@@ -206,7 +278,13 @@ private:
     double grab_ = 0.0;
     std::optional<double> scrub_;
     std::optional<double> last_;
-    bool shown_ = false, held_ = false;
+    bool shown_ = false, held_ = false, speeds_ = false, open_ = false;
+    Fill fills_[2];
+    bool over_ = false;
+    double scrubFrom_ = 0.0, scrubTo_ = 0.0, scrubAt_ = -1.0;
+    std::unique_ptr<Glassier::Components::MenuOverlay> menus_;
+    std::optional<Glassier::Components::MenuRequest> asked_;
+    Glassier::Platform::PressPhases phases_;
     double shownAt_ = -1.0, opacityFrom_ = 0.0;
     Glassier::Platform::WindowHost* host_ = nullptr;
     double titleBar_ = 0.0;
