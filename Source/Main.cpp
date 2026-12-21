@@ -125,34 +125,36 @@ int Run(int argc, char** argv) {
         // The film's menu: what the controls do, then the controls' style.
         void Context(Point at, bool pressed) {
             using Components::MenuItem;
-            const auto item = [](std::string title, std::function<void()> action, bool checked = false) {
+            // Lumen's own choice of symbols for its own menu.
+            const auto item = [](std::string title, std::function<void()> action, bool checked = false, std::string symbol = {}) {
                 MenuItem made;
-                made.title = std::move(title), made.action = std::move(action), made.checked = checked;
+                made.title = std::move(title), made.action = std::move(action), made.checked = checked, made.symbol = std::move(symbol);
                 return made;
             };
             Components::MenuRequest request;
-            request.items.push_back(item(media->Paused() ? "Play" : "Pause", [media = media] { media->SetPaused(!media->Paused()); }));
-            if (media->HasSound()) request.items.push_back(item(media->Muted() ? "Unmute" : "Mute", [media = media] { media->SetMuted(!media->Muted()); }));
-            MenuItem speed = item("Playback Speed", {});
+            request.items.push_back(item(media->Paused() ? "Play" : "Pause", [media = media] { media->SetPaused(!media->Paused()); }, false, media->Paused() ? "play.fill" : "pause.fill"));
+            if (media->HasSound()) request.items.push_back(item(media->Muted() ? "Unmute" : "Mute", [media = media] { media->SetMuted(!media->Muted()); }, false, media->Muted() ? "speaker.wave.2.fill" : "speaker.slash.fill"));
+            MenuItem speed = item("Playback Speed", {}, false, "speedometer");
             for (const double rate : Components::TvDefaultSpeeds())
                 speed.submenu.push_back(item(Components::TvSpeedTitle(rate), [media = media, rate] { media->SetRate(rate); }, media->Rate() == rate));
             request.items.push_back(std::move(speed));
             if (const std::vector<Lumen::SoundTrack> tracks = media->SoundTracks(); tracks.size() > 1) {
-                MenuItem audio = item("Audio", {});
+                MenuItem audio = item("Audio", {}, false, "waveform");
                 for (std::size_t i = 0; i < tracks.size(); ++i) {
                     const std::string name = !tracks[i].title.empty() ? tracks[i].title : !tracks[i].language.empty() ? tracks[i].language : "Track " + std::to_string(i + 1);
                     audio.submenu.push_back(item(name, [media = media, i] { media->SetSoundTrack(i); }, media->HeardSoundTrack() == i));
                 }
                 request.items.push_back(std::move(audio));
             }
-            if (host != nullptr) request.items.push_back(item(host->IsFullScreen() ? "Exit Full Screen" : "Enter Full Screen", [host = host] { host->ToggleFullScreen(); }));
+            if (host != nullptr) request.items.push_back(item(host->IsFullScreen() ? "Exit Full Screen" : "Enter Full Screen", [host = host] { host->ToggleFullScreen(); }, false,
+                                             host->IsFullScreen() ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"));
             request.items.push_back(MenuItem::Separator());
-            MenuItem style = item("Controls", {});
+            MenuItem style = item("Controls", {}, false, "slider.horizontal.3");
             style.submenu.push_back(item("AVKit", [this] { *tvStyle = false; }, !*tvStyle));
             style.submenu.push_back(item("TV", [this] { *tvStyle = true; }, *tvStyle));
             request.items.push_back(std::move(style));
             if (openSettings) {
-                MenuItem settings = item("Settings\xE2\x80\xA6", openSettings);
+                MenuItem settings = item("Settings\xE2\x80\xA6", openSettings, false, "gearshape");
                 settings.keyEquivalent = "Ctrl+,";
                 request.items.push_back(MenuItem::Separator());
                 request.items.push_back(std::move(settings));
