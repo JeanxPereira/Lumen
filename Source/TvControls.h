@@ -9,6 +9,7 @@
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Platform/MenuHost.h>
+#include <Glassier/Platform/PopoverHost.h>
 #include <Glassier/Components/ProgressIndicator.h>
 #include <Glassier/Components/TvPlayerControls.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -17,6 +18,8 @@
 #include <Glassier/Runtime/Spring.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -47,13 +50,16 @@ public:
         const double now = Now();
         if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(tracks_ ? 1 : 2), asked_->pressed = false, speeds_ = false, tracks_ = false;
         if (asked_ && popupFlags_) Popup();
+        // Asked by the flag, it opens once the film is on the window: what is behind it is read then.
+        if (chaptersAsked_ > 0 && layout_.chaptersItem.width > 0.0 && --chaptersAsked_ == 0) OpenChapters();
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
             asked_.reset();
         }
         menus_->Step(now);
         // The controls stay while their menu is open.
-        if (open_ != MenuOpen()) open_ = MenuOpen(), visibility_.SetHeld(held_ || open_ || over_, now), (menu_ > 0 ? SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now) : void());
+        if (open_ != MenuOpen()) open_ = MenuOpen(), visibility_.SetHeld(held_ || open_ || over_, now);
+        if (const bool menu = MenuOpen() && !ChaptersOpen(); menuOpen_ != menu) menuOpen_ = menu, (menu_ > 0 ? SetFill(menu_, menu ? Glassier::Components::TvItemPressedFill : 0.0, now) : void());
         visibility_.SetPlaying(!media_->Paused(), now);
         visibility_.Advance(now);
         if (shown_ != visibility_.Shown()) opacityFrom_ = Opacity(now), shown_ = visibility_.Shown(), shownAt_ = now;
@@ -74,7 +80,9 @@ public:
     void Release() {
         if (menus_) menus_->Release();
         if (popups_) popups_->Release();
-        popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
+        if (popover_) popover_->Release();
+        chapterLayers_.reset();
+        popover_.reset(), popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
     // A menu asked by a flag opens in its own windows too, for a check.
@@ -86,6 +94,8 @@ public:
         if (pressed) Popup();
     }
     void AskTracks() { speeds_ = true, tracks_ = true; }
+    // The chapters popover opened without the pointer, for a capture.
+    void AskChapters() { chaptersAsked_ = 40; }
     // The timeline held as a scrub holds it, for a capture.
     void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
@@ -133,6 +143,8 @@ private:
                 press_ = Press::Mute;
             } else if (InCircle(layout_.displayMode, at)) {
                 press_ = Press::FullScreen, SetFill(0, C::TvItemPressedFill, now);
+            } else if (layout_.chaptersItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height), at)) {
+                press_ = Press::Chapters, SetFill(3, C::TvItemPressedFill, now);
             } else if (In(Glassier::Components::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), at) && layout_.audioItem.width > 0.0) {
                 // A menu opens at the press; the release may choose in it.
                 AskMenu(1);
@@ -191,7 +203,7 @@ public:
     }
 
 private:
-    enum class Press { None, Play, Back, Forward, Timeline, Volume, Mute, FullScreen };
+    enum class Press { None, Play, Back, Forward, Timeline, Volume, Mute, FullScreen, Chapters };
     // A transport button's two states, each on its spring: the scale's release bounces, the tint's does not.
     struct Button {
         Glassier::Runtime::Spring scale{{Glassier::Components::TvPressDuration, 1.0}, 0.0};
@@ -216,8 +228,10 @@ private:
         namespace C = Glassier::Components;
         const bool shown = at && visibility_.Shown();
         const bool audio = shown && layout_.audioItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), *at);
-        const bool over[3] = {shown && InCircle(layout_.displayMode, *at), audio, shown && !audio && In(layout_.auxiliary, *at)};
+        const bool chapters = shown && layout_.chaptersItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height), *at);
+        const bool over[3] = {shown && InCircle(layout_.displayMode, *at), audio, shown && !audio && !chapters && In(layout_.auxiliary, *at)};
         if (press_ != Press::FullScreen) SetFill(0, over[0] ? C::TvItemHoverFill : 0.0, now);
+        if (press_ != Press::Chapters && !ChaptersOpen()) SetFill(3, chapters ? C::TvItemHoverFill : 0.0, now);
         for (int i = 1; i < 3; ++i)
             if (!((open_ || asked_) && menu_ == i)) SetFill(i, over[i] ? C::TvItemHoverFill : 0.0, now);
         // The pointer over the upper HUD's controls holds the controls up; leaving them starts the timer again.
@@ -276,6 +290,12 @@ private:
     void EndPress(Glassier::Point at, bool act) {
         const Press press = std::exchange(press_, Press::None);
         if (press == Press::FullScreen) SetFill(0, act && InCircle(layout_.displayMode, at) ? Glassier::Components::TvItemHoverFill : 0.0, Now());
+        if (press == Press::Chapters) {
+            const bool inside = In(Glassier::Components::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height), at);
+            SetFill(3, act && inside ? Glassier::Components::TvItemHoverFill : 0.0, Now());
+            if (act && inside) OpenChapters();
+            return;
+        }
         if (press == Press::Play) Depress(1, false);
         if (press == Press::Back) Depress(0, false);
         if (press == Press::Forward) Depress(2, false);
@@ -312,7 +332,8 @@ private:
         model.sound = media_->HasSound();
         model.volume = media_->Volume(), model.muted = media_->Muted();
         for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value(), model.pressedTint[i] = std::clamp(buttons_[i].tint.Value(), 0.0, 1.0);
-        for (int i = 0; i < 3; ++i) model.itemFill[i] = fills_[i].Value(now);
+        for (int i = 0; i < 4; ++i) model.itemFill[i] = fills_[i].Value(now);
+        model.chapters = !media_->Chapters().empty();
         model.tracks = !media_->SoundTracks().empty();
         model.title = media_->Title();
         return model;
@@ -327,8 +348,70 @@ private:
         popups_->Show(std::move(*asked_), *measure_, appearance_, [](const std::function<void()>& run) { run(); }, &failure);
         asked_.reset();
     }
+    // ChaptersMenuButton's popover: it points at the item's top middle, so it stands over the item; a click on a chapter seeks to
+    // its start (whole seconds, as Duration.components.seconds gives them) and closes it.
+    void OpenChapters() {
+        namespace C = Glassier::Components;
+        if (host_ == nullptr || !measure_ || ChaptersOpen()) return;
+        chapters_.clear();
+        for (const Chapter& chapter : media_->Chapters()) chapters_.push_back({chapter.title, chapter.start});
+        if (chapters_.empty()) return;
+        if (!popover_) popover_ = std::make_unique<Glassier::Platform::PopoverHost>(*host_);
+        chaptersLayout_ = C::LayoutTvChapters(chapters_, *measure_, host_->Scale());
+        chaptersScroll_ = 0.0, chaptersHover_ = -1, chaptersPress_ = -1;
+        Glassier::Platform::PopoverRequest request;
+        request.positioning = C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height);
+        request.content = chaptersLayout_.content;
+        request.preferred = Glassier::Material::PopoverEdge::Bottom;
+        request.layers = [this](Glassier::Platform::WindowRenderer& to, const Glassier::Rect& content, Glassier::Appearance scheme, double scale,
+                                std::string* error) -> Glassier::Render::Layer* {
+            if (!chapterLayers_) {
+                chapterLayers_ = std::make_unique<C::ControlLayers>();
+                if (!chapterLayers_->SetFonts(to.Context(), Glassier::Asset::SystemFont(assets_), assets_, error)) return nullptr;
+            }
+            const std::vector<C::ControlOverlay> parts =
+                C::TvChaptersParts(chapters_, chaptersLayout_, {content.x, content.y}, chaptersScroll_, chaptersHover_, scheme, *measure_, scale);
+            chapterLayers_->Update(to.Layers(), parts, {}, {content.x * 2.0 + content.width, content.y * 2.0 + content.height}, scale);
+            return &chapterLayers_->Root();
+        };
+        request.pointer = [this](const Glassier::Platform::PointerEvent& event) {
+            using Type = Glassier::Platform::PointerEvent::Type;
+            const int row = event.type == Type::Leave || event.type == Type::Cancel ? -1 : C::TvChapterAt(chaptersLayout_, chapters_.size(), event.position, chaptersScroll_);
+            if (event.type == Type::Down && event.button == 0) chaptersPress_ = row;
+            if (event.type == Type::Up && event.button == 0) {
+                const int pressed = std::exchange(chaptersPress_, -1);
+                if (row >= 0 && row == pressed) {
+                    media_->Seek(std::floor(chapters_[static_cast<std::size_t>(row)].start));
+                    popover_->Close();
+                    return;
+                }
+            }
+            if (row != chaptersHover_) chaptersHover_ = row, popover_->Invalidate();
+        };
+        // A line of the wheel moves the list by a third of a row (Lumen's own measure: the list's scroll is the system's).
+        request.wheel = [this](Glassier::Point at, double lines) {
+            const double to = std::clamp(chaptersScroll_ - lines * 16.0, 0.0, C::TvChaptersScrollLimit(chaptersLayout_));
+            if (to == chaptersScroll_) return;
+            chaptersScroll_ = to, chaptersHover_ = C::TvChapterAt(chaptersLayout_, chapters_.size(), at, chaptersScroll_);
+            popover_->Invalidate();
+        };
+        request.closed = [this] { SetFill(3, 0.0, Now()); };
+        std::string failure;
+        if (!popover_->Show(std::move(request), appearance_, [](const std::function<void()>& run) { run(); }, &failure))
+            std::fprintf(stderr, "Lumen: the chapters popover did not open: %s\n", failure.c_str());
+        else SetFill(3, C::TvItemPressedFill, Now());
+    }
+    bool ChaptersOpen() const { return popover_ && popover_->Open(); }
+    std::unique_ptr<Glassier::Platform::PopoverHost> popover_;
+    std::unique_ptr<Glassier::Components::ControlLayers> chapterLayers_;
+    std::vector<Glassier::Components::TvChapter> chapters_;
+    Glassier::Components::TvChaptersLayout chaptersLayout_;
+    double chaptersScroll_ = 0.0;
+    int chaptersHover_ = -1, chaptersPress_ = -1;
+    int chaptersAsked_ = 0;   // frames until the popover asked by the flag opens
+    bool menuOpen_ = false;
     bool popupFlags_ = false;
-    bool MenuOpen() const { return (menus_ && menus_->Open()) || (popups_ && popups_->Open()); }
+    bool MenuOpen() const { return (menus_ && menus_->Open()) || (popups_ && popups_->Open()) || ChaptersOpen(); }
     std::unique_ptr<Glassier::Platform::MenuHost> popups_;
     Glassier::Appearance appearance_ = Glassier::Appearance::Dark;
     std::shared_ptr<Media> media_;
@@ -344,7 +427,7 @@ private:
     std::optional<double> scrub_;
     std::optional<double> last_;
     bool shown_ = false, held_ = false, speeds_ = false, open_ = false;
-    Fill fills_[3];
+    Fill fills_[4];   // the full screen item, the audio one, the speed one (or More), the chapters one
     int menu_ = 2;   // the item whose menu is asked or open: the audio one or the speed one (or More)
     bool tracks_ = false;
     Glassier::Components::SliderKnobMotion knobs_[2];

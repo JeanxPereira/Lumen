@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -140,6 +140,7 @@ int Run(int argc, char** argv) {
         void Hold() { av.Hold(), tv.Hold(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void AskTracks() { tv.AskTracks(); }
+        void AskChapters() { tv.AskChapters(); }
         void PopupFlags() { av.PopupFlags(), tv.PopupFlags(); }
         void SetHost(Platform::WindowHost* window) { host = window, av.SetHost(window), tv.SetHost(window); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
@@ -154,6 +155,7 @@ int Run(int argc, char** argv) {
     if (arguments.Has("--popups")) controls->PopupFlags();
     if (arguments.Has("--adaptive")) controls->av.SetAdaptive(true);
     if (arguments.Has("--audio")) controls->Hold(), controls->AskTracks();
+    if (arguments.Has("--chapters")) controls->Hold(), controls->AskChapters();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
     if (arguments.Has("--mute")) media->SetMuted(true);
