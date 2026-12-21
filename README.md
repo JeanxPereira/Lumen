@@ -29,5 +29,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and
   nothing passes through memory. On Linux (VA-API) and for a codec the card lacks, the picture goes up from memory and a compute
   kernel converts it; pictures that are not 8-bit 4:2:0 are converted on the CPU first there.
-- No controls on the picture yet: they are being read from AVKit before they are drawn.
-- No seeking, no subtitles, no rotation from the file's metadata, no HDR tone mapping, no sound on Linux.
+- Two styles of controls, AVKit's and the TV app's (Tab changes), with seeking, the sound and subtitle tracks, the speed and the
+  chapters; the secondary button opens a menu with the same.
+- Subtitles: the file's own tracks, text or pictures, and the files beside it (`Film.srt`, `Film.pt-BR.srt`), drawn as macOS draws
+  them with its default caption profile. An ASS track shows its text alone, without its styles and places.
+- No rotation from the file's metadata, no HDR tone mapping, no sound on Linux.

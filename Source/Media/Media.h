@@ -3,6 +3,8 @@
 // A film being played: its file read and decoded on a thread of its own (FFmpeg), its sound sent out, its pictures handed over by
 // the sound's clock.
 
+#include "Media/Subtitles.h"
+
 #include <cstddef>
 #include <functional>
 #include <filesystem>
@@ -74,6 +76,14 @@ public:
     virtual std::vector<SoundTrack> SoundTracks() const = 0;
     virtual std::size_t HeardSoundTrack() const = 0;
     virtual void SetSoundTrack(std::size_t index) = 0;
+    // The film's subtitle tracks: the files beside it first, then the file's own. The one shown (none: off), and another chosen.
+    virtual std::vector<SubtitleTrack> SubtitleTracks() const = 0;
+    virtual std::optional<std::size_t> ShownSubtitles() const = 0;
+    virtual void SetSubtitles(std::optional<std::size_t> index) = 0;
+    // The track "On" brings back: the last one shown, else the one the file marks as its default, else the first. None without tracks.
+    virtual std::optional<std::size_t> SubtitlesToShow() const = 0;
+    // What the shown track says where the playing is, the earliest first.
+    virtual std::vector<std::shared_ptr<const Subtitle>> Subtitles() const = 0;
     // The file's chapters, in their order; none for a file without them.
     virtual std::vector<Chapter> Chapters() const = 0;
     // The file's title tag; empty without one.

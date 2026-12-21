@@ -2,6 +2,7 @@
 
 // The player's controls: Glassier's player controls (Components/PlayerControls.h) over the film, moved by the pointer and the keys.
 
+#include "Captions.h"
 #include "Media/Media.h"
 
 #include <Glassier/Asset/Locations.h>
@@ -52,9 +53,10 @@ public:
         appearance_ = appearance;
         const double now = Now();
         if (speeds_ && layout_.barShown) {
-            asked_ = Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
+            asked_ = Components::PlayerSpeedMenu(media_->Rate(), layout_.speed, [media = media_](double rate) { media->SetRate(rate); });
             asked_->pressed = false, speeds_ = false;
         }
+        if (subtitles_ && layout_.subtitles.width > 0.0) asked_ = SubtitlesMenu(), asked_->pressed = false, subtitles_ = false;
         if (asked_ && popupFlags_) Popup();
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
@@ -122,6 +124,12 @@ public:
     void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
     // The speed menu opened as its button would, for a check with no pointer.
     void AskSpeeds() { speeds_ = true; }
+    void AskSubtitles() { subtitles_ = true; }
+    // What the controls take of the window's bottom while they show, for the subtitles to stand over: AVKit leaves this to its client
+    // (legibleContentInsets). The bar and its margin on both sides, Lumen's choice.
+    double CaptionInset() const {
+        return visibility_.Shown() && layout_.barShown ? Glassier::Components::PlayerControlsBarHeight + 2.0 * Glassier::Components::PlayerControlsMargin : 0.0;
+    }
     // A menu asked by a flag opens in its own windows too, for a check.
     void PopupFlags() { popupFlags_ = true; }
     // A menu of the window's own (the context menu), shown over the controls.
@@ -186,15 +194,13 @@ private:
                 press_ = Press::Mute, Depress(press_, true, now);
             } else if (layout_.displayModeShown && In(layout_.displayMode, at)) {
                 press_ = Press::FullScreen, Depress(press_, true, now);
-            } else if (layout_.barShown && In(layout_.auxiliary, at)) {
+            } else if (layout_.barShown && layout_.subtitles.width > 0.0 && In(layout_.subtitles, at)) {
+                asked_ = SubtitlesMenu();
+                HoldMenu(Press::Subtitles, now);
+            } else if (layout_.barShown && In(layout_.speed, at)) {
                 // The speed button opens its menu at the press; the release may choose in it.
-                asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
-                // Its press lasts as long as the menu.
-                Depress(Press::Speed, true, now);
-                asked_->closed = [this] {
-                    Depress(Press::Speed, false, Now());
-                    if (host_ != nullptr) host_->RequestFrame();
-                };
+                asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.speed, [media = media_](double rate) { media->SetRate(rate); });
+                HoldMenu(Press::Speed, now);
             } else if (InCircle(layout_.play, at)) {
                 press_ = Press::Play, Depress(press_, true, now);
             } else if (layout_.transport.skips && InCircle(layout_.skipBack, at)) {
@@ -264,7 +270,19 @@ public:
     }
 
 private:
-    enum class Press { None, Play, Back, Forward, Knob, Volume, Mute, FullScreen, Speed };
+    enum class Press { None, Play, Back, Forward, Knob, Volume, Mute, FullScreen, Speed, Subtitles };
+
+    Glassier::Components::MenuRequest SubtitlesMenu() const {
+        return Glassier::Components::PlayerSubtitlesMenu(SubtitleChoicesOf(*media_), layout_.subtitles, [media = media_](std::optional<std::size_t> track) { media->SetSubtitles(track); });
+    }
+    // A button's press lasts as long as the menu it asked for.
+    void HoldMenu(Press press, double now) {
+        Depress(press, true, now);
+        asked_->closed = [this, press] {
+            Depress(press, false, Now());
+            if (host_ != nullptr) host_->RequestFrame();
+        };
+    }
 
     static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static bool In(const Glassier::Rect& r, Glassier::Point p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
@@ -302,11 +320,12 @@ private:
         model.opacity = Opacity(now);
         model.transport = Transport(now);
         for (int i = 0; i < 3; ++i) model.flex[i] = glass_[i].Flex(), model.glow[i] = glass_[i].Glow();
-        for (int i = 0; i < 6; ++i) model.pressed[i] = Pressed(i, now);
+        for (int i = 0; i < 7; ++i) model.pressed[i] = Pressed(i, now);
         model.fullScreen = host_ != nullptr && host_->IsFullScreen();
         model.top = model.fullScreen ? 0.0 : titleBar_;
         model.fullScreenButton = true;   // showsFullScreenToggleButton, which a program sets: this one does
         model.sound = media_->HasSound();
+        model.subtitles = !media_->SubtitleTracks().empty();
         model.volume = media_->Volume(), model.muted = media_->Muted();
         return model;
     }
@@ -320,6 +339,7 @@ private:
         case Press::FullScreen: return 3;
         case Press::Mute: return 4;
         case Press::Speed: return 5;
+        case Press::Subtitles: return 6;
         default: return -1;
         }
     }
@@ -382,11 +402,11 @@ private:
     Glassier::Size body_;
     Press press_ = Press::None;
     double grab_ = 0.0;
-    bool resume_ = false, held_ = false, speeds_ = false;
+    bool resume_ = false, held_ = false, speeds_ = false, subtitles_ = false;
     struct Depression {
         double from = 0.0, to = 0.0, at = -1.0;
     };
-    Depression depress_[6];
+    Depression depress_[7];
     Glassier::Components::GlassInteraction glass_[3];
     std::unique_ptr<Glassier::Components::ControlLayers> symbols_;
     std::vector<std::unique_ptr<Glassier::Material::Glow::GlowTreeLayers>> glows_;

@@ -1,6 +1,7 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list, --chapter-hover <row> shows a row as under the pointer), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --subtitles <track, on or off> chooses the subtitles, --subtitle-menu opens their menu, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list, --chapter-hover <row> shows a row as under the pointer), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
+#include "Captions.h"
 #include "CommandLine.h"
 #include "Controls.h"
 #include "TvControls.h"
@@ -96,6 +97,7 @@ int Run(int argc, char** argv) {
     if (!media->AudioFailure().empty()) std::fprintf(stderr, "Lumen: the film plays silent: %s\n", media->AudioFailure().c_str());
     const auto video = std::make_shared<Lumen::VideoLayer>();
     const auto black = std::make_shared<Render::Layer>();
+    const auto captions = std::make_shared<Lumen::Captions>(media, resources);
     // The two styles of controls over the one film: AVKit's and the TV app's; --style tv starts with the second, Tab changes.
     struct Styles {
         Lumen::Controls av;
@@ -144,11 +146,14 @@ int Run(int argc, char** argv) {
             request.items.push_back(std::move(speed));
             if (const std::vector<Lumen::SoundTrack> tracks = media->SoundTracks(); tracks.size() > 1) {
                 MenuItem audio = item("Audio", {}, false, "waveform");
-                for (std::size_t i = 0; i < tracks.size(); ++i) {
-                    const std::string name = !tracks[i].title.empty() ? tracks[i].title : !tracks[i].language.empty() ? tracks[i].language : "Track " + std::to_string(i + 1);
-                    audio.submenu.push_back(item(name, [media = media, i] { media->SetSoundTrack(i); }, media->HeardSoundTrack() == i));
-                }
+                const std::vector<std::string> names = Lumen::SoundTrackNames(*media);
+                for (std::size_t i = 0; i < names.size(); ++i) audio.submenu.push_back(item(names[i], [media = media, i] { media->SetSoundTrack(i); }, media->HeardSoundTrack() == i));
                 request.items.push_back(std::move(audio));
+            }
+            if (Components::SubtitleChoices choices = Lumen::SubtitleChoicesOf(*media); !choices.tracks.empty()) {
+                MenuItem subtitles = item("Subtitles", {}, false, "captions.bubble");
+                subtitles.submenu = Components::SubtitleRows(choices, [media = media](std::optional<std::size_t> track) { media->SetSubtitles(track); });
+                request.items.push_back(std::move(subtitles));
             }
             if (host != nullptr) request.items.push_back(item(host->IsFullScreen() ? "Exit Full Screen" : "Enter Full Screen", [host = host] { host->ToggleFullScreen(); }, false,
                                              host->IsFullScreen() ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"));
@@ -178,6 +183,8 @@ int Run(int argc, char** argv) {
         std::optional<double> Wake() const { return *tvStyle ? tv.Wake() : av.Wake(); }
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
+        double CaptionInset() const { return *tvStyle ? tv.CaptionInset() : av.CaptionInset(); }
+        void AskSubtitles() { av.AskSubtitles(), tv.AskSubtitles(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void AskTracks() { tv.AskTracks(); }
         void AskChapters() { tv.AskChapters(); }
@@ -190,6 +197,7 @@ int Run(int argc, char** argv) {
     if (const auto style = arguments.Value("--style")) *controls->tvStyle = *style == "tv";
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
+    if (arguments.Has("--subtitle-menu")) controls->Hold(), controls->AskSubtitles();
     if (arguments.Has("--scrub")) controls->tv.HoldScrub();
     if (arguments.Has("--popups")) controls->PopupFlags();
     if (arguments.Has("--adaptive")) controls->av.SetAdaptive(true);
@@ -199,14 +207,19 @@ int Run(int argc, char** argv) {
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
     if (arguments.Has("--mute")) media->SetMuted(true);
     if (const auto track = arguments.Value("--track")) media->SetSoundTrack(static_cast<std::size_t>(std::atoi(track->c_str())));
-    if (arguments.Has("--tracks"))
+    if (const auto subtitles = arguments.Value("--subtitles"))
+        media->SetSubtitles(*subtitles == "off" ? std::nullopt : *subtitles == "on" ? media->SubtitlesToShow() : std::optional<std::size_t>(static_cast<std::size_t>(std::max(std::atoi(subtitles->c_str()), 0))));
+    if (arguments.Has("--tracks")) {
         for (const Lumen::SoundTrack& track : media->SoundTracks()) std::fprintf(stderr, "track: '%s' '%s'\n", track.title.c_str(), track.language.c_str());
+        const Components::SubtitleChoices choices = Lumen::SubtitleChoicesOf(*media);
+        for (std::size_t i = 0; i < choices.tracks.size(); ++i) std::fprintf(stderr, "subtitles: '%s'%s\n", choices.tracks[i].c_str(), choices.shown == i ? ", shown" : "");
+    }
     std::fflush(stderr);
     const double began = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
     const auto frames = std::make_shared<int>(0);
-    content.layers = [media, video, black, controls, capture, frames, arguments](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* why) {
+    content.layers = [media, video, captions, black, controls, capture, frames, arguments](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* why) {
         if (!capture && arguments.Has("--tracks") && ++*frames == 200)
             std::fprintf(stderr, "heard track %zu at %.2f s\n", media->HeardSoundTrack(), media->Position()), std::fflush(stderr);
         if (capture && ++*frames == 100) {
@@ -229,7 +242,9 @@ int Run(int argc, char** argv) {
         if (!video->Show(renderer, media->Frame(), {shown.width * scale, shown.height * scale}, why)) return false;
         const std::span<Render::Layer* const> over = controls->Update(renderer, body, scale, appearance, why);
         if (over.empty()) return false;
-        std::vector<Render::Layer*> order{black.get(), &video->Root()};
+        Render::Layer* const subtitles = captions->Update(renderer, body, scale, controls->CaptionInset(), why);
+        if (subtitles == nullptr) return false;
+        std::vector<Render::Layer*> order{black.get(), &video->Root(), subtitles};
         order.insert(order.end(), over.begin(), over.end());
         Components::ArrangeSublayers(parent, order);
         return true;
@@ -238,7 +253,7 @@ int Run(int argc, char** argv) {
     content.pointer = [controls](const Platform::PointerEvent& event) { return controls->Pointer(event); };
     content.moving = [controls] { return controls->Moving(); };
     content.wake = [controls] { return controls->Wake(); };
-    content.released = [video, controls] { controls->Release(), video->Release(); };
+    content.released = [video, captions, controls] { controls->Release(), captions->Release(), video->Release(); };
 
     App::WindowOptions options;
     options.body = BodyFor(*media);

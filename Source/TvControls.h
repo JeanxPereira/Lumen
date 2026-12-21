@@ -4,6 +4,7 @@
 // press springs, the fade.
 
 #include "Media/ChapterPictures.h"
+#include "Captions.h"
 #include "Media/Media.h"
 
 #include <Glassier/Asset/Locations.h>
@@ -52,7 +53,7 @@ public:
         }
         appearance_ = appearance;
         const double now = Now();
-        if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(tracks_ ? 1 : 2), asked_->pressed = false, speeds_ = false, tracks_ = false;
+        if (askedMenu_ > 0 && layout_.auxiliary.width > 0.0) AskMenu(askedMenu_), asked_->pressed = false, askedMenu_ = 0;
         if (asked_ && popupFlags_) Popup();
         // Asked by the flag, it opens once the film is on the window: what is behind it is read then.
         // A chapter's picture came: the open list shows it.
@@ -90,7 +91,10 @@ public:
         chapterLayers_.reset();
         pictures_.reset(), popover_.reset(), popups_.reset(), menus_.reset(), layers_.reset(), measure_.reset();
     }
-    void AskSpeeds() { speeds_ = true; }
+    void AskSpeeds() { askedMenu_ = 2; }
+    void AskSubtitles() { askedMenu_ = 4; }
+    // What the TV app keeps free under the subtitles (verticalLegibleContentInsets), more while the controls show.
+    double CaptionInset() const { return visibility_.Shown() ? 66.0 : 30.0; }
     // A menu asked by a flag opens in its own windows too, for a check.
     void PopupFlags() { popupFlags_ = true; }
     // A menu of the window's own (the context menu), shown over the controls.
@@ -99,7 +103,7 @@ public:
         asked_ = std::move(request), menu_ = 0;
         if (pressed) Popup();
     }
-    void AskTracks() { speeds_ = true, tracks_ = true; }
+    void AskTracks() { askedMenu_ = 1; }
     // The chapters popover opened without the pointer, for a capture.
     void AskChapters() { chaptersAsked_ = 40; }
     // A row of the open list as the pointer over it shows, for a capture.
@@ -160,6 +164,8 @@ private:
             } else if (In(Glassier::Components::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), at) && layout_.audioItem.width > 0.0) {
                 // A menu opens at the press; the release may choose in it.
                 AskMenu(1);
+            } else if (layout_.subtitlesItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.subtitlesItem, layout_.auxiliary.height), at)) {
+                AskMenu(4);
             } else if (In(layout_.auxiliary, at)) {
                 AskMenu(2);
             } else if (InCircle(layout_.play, at)) {
@@ -241,10 +247,11 @@ private:
         const bool shown = at && visibility_.Shown();
         const bool audio = shown && layout_.audioItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), *at);
         const bool chapters = shown && layout_.chaptersItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height), *at);
-        const bool over[3] = {shown && InCircle(layout_.displayMode, *at), audio, shown && !audio && !chapters && In(layout_.auxiliary, *at)};
+        const bool subtitles = shown && layout_.subtitlesItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.subtitlesItem, layout_.auxiliary.height), *at);
+        const bool over[5] = {shown && InCircle(layout_.displayMode, *at), audio, shown && !audio && !chapters && !subtitles && In(layout_.auxiliary, *at), chapters, subtitles};
         if (press_ != Press::FullScreen) SetFill(0, over[0] ? C::TvItemHoverFill : 0.0, now);
         if (press_ != Press::Chapters && !ChaptersOpen()) SetFill(3, chapters ? C::TvItemHoverFill : 0.0, now);
-        for (int i = 1; i < 3; ++i)
+        for (const int i : {1, 2, 4})
             if (!((open_ || asked_) && menu_ == i)) SetFill(i, over[i] ? C::TvItemHoverFill : 0.0, now);
         // The pointer over the upper HUD's controls holds the controls up; leaving them starts the timer again.
         const bool upper = at && visibility_.Shown() && (In(layout_.displayMode, *at) || In(layout_.volume, *at));
@@ -254,21 +261,16 @@ private:
         namespace C = Glassier::Components;
         return scrubFrom_ + (scrubTo_ - scrubFrom_) * std::clamp(C::TimingFunctionAt(C::EaseInEaseOutPoints, now - scrubAt_, C::TvScrubFadeDuration), 0.0, 1.0);
     }
-    // A sound track's name: its title, else its language's code, else its number.
-    std::vector<std::string> TrackNames() const {
-        std::vector<std::string> names;
-        for (const SoundTrack& track : media_->SoundTracks())
-            names.push_back(!track.title.empty() ? track.title : !track.language.empty() ? track.language : "Track " + std::to_string(names.size() + 1));
-        return names;
-    }
     void AskMenu(int item) {
         namespace C = Glassier::Components;
         const auto track = [media = media_](std::size_t index) { media->SetSoundTrack(index); };
         const auto speed = [media = media_](double rate) { media->SetRate(rate); };
-        menu_ = item == 1 && layout_.audioItem.width > 0.0 ? 1 : 2;
+        const auto subtitles = [media = media_](std::optional<std::size_t> index) { media->SetSubtitles(index); };
+        menu_ = item == 1 && layout_.audioItem.width > 0.0 ? 1 : item == 4 && layout_.subtitlesItem.width > 0.0 ? 4 : 2;
         const Glassier::Rect audio = C::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), rest = C::TvItemHoverFrame(layout_.speedItem, layout_.auxiliary.height);
-        if (!layout_.description.auxiliaryFull) asked_ = C::TvMoreMenu(TrackNames(), media_->HeardSoundTrack(), media_->Rate(), rest, track, speed);
-        else if (menu_ == 1) asked_ = C::TvAudioMenu(TrackNames(), media_->HeardSoundTrack(), audio, track);
+        if (!layout_.description.auxiliaryFull) asked_ = C::TvMoreMenu(SoundTrackNames(*media_), media_->HeardSoundTrack(), media_->Rate(), rest, track, speed, SubtitleChoicesOf(*media_), subtitles);
+        else if (menu_ == 1) asked_ = C::TvAudioMenu(SoundTrackNames(*media_), media_->HeardSoundTrack(), audio, track);
+        else if (menu_ == 4) asked_ = C::TvSubtitlesMenu(SubtitleChoicesOf(*media_), C::TvItemHoverFrame(layout_.subtitlesItem, layout_.auxiliary.height), subtitles);
         else asked_ = C::TvSpeedMenu(media_->Rate(), rest, speed);
     }
 
@@ -344,9 +346,10 @@ private:
         model.sound = media_->HasSound();
         model.volume = media_->Volume(), model.muted = media_->Muted();
         for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value(), model.pressedTint[i] = std::clamp(buttons_[i].tint.Value(), 0.0, 1.0);
-        for (int i = 0; i < 4; ++i) model.itemFill[i] = fills_[i].Value(now);
+        for (int i = 0; i < 5; ++i) model.itemFill[i] = fills_[i].Value(now);
         model.chapters = !media_->Chapters().empty();
         model.tracks = !media_->SoundTracks().empty();
+        model.subtitles = !media_->SubtitleTracks().empty();
         model.title = media_->Title();
         return model;
     }
@@ -483,10 +486,10 @@ private:
     double grab_ = 0.0;
     std::optional<double> scrub_;
     std::optional<double> last_;
-    bool shown_ = false, held_ = false, speeds_ = false, open_ = false;
-    Fill fills_[4];   // the full screen item, the audio one, the speed one (or More), the chapters one
-    int menu_ = 2;   // the item whose menu is asked or open: the audio one or the speed one (or More)
-    bool tracks_ = false;
+    bool shown_ = false, held_ = false, open_ = false;
+    Fill fills_[5];   // the full screen item, the audio one, the speed one (or More), the chapters one, the subtitles one
+    int menu_ = 2;   // the item whose menu is asked or open, by its fill: the audio one, the speed one (or More) or the subtitles one
+    int askedMenu_ = 0;   // the one a flag asked for
     Glassier::Components::SliderKnobMotion knobs_[2];
     Glassier::Components::SliderKnobPose poses_[2];
     bool over_ = false;

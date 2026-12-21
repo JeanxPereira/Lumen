@@ -2,6 +2,7 @@
 
 #include "Media/Audio.h"
 #include "Media/Card.h"
+#include "Media/SubtitleStream.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -50,6 +51,8 @@ constexpr double kSoundMost = 8.0;
 // Pictures that stay on the card come from the decoder's own pool: so many more than it needs are asked of it, and never more wait.
 constexpr int kCardPictures = 16;
 constexpr std::size_t kCardPicturesMost = 12;
+// The cues of a track of pictures that stay in memory, about the playing's place.
+constexpr std::size_t kSubtitlePictures = 24;
 
 class Film final : public Media {
 public:
@@ -96,6 +99,29 @@ public:
             tracks_.push_back({static_cast<int>(i), {tag("title"), tag("language")}});
         }
         if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, "Media: the file has neither a picture nor a sound that can be decoded");
+        // The subtitles: the files beside the film, read whole, then the file's own streams, read as they pass.
+        for (SubtitleFile& beside : SubtitleFilesOf(path)) {
+            SubtitleCues cues = ReadSubtitleFile(beside.path);
+            if (cues.Count() > 0) captions_.push_back({-1, std::move(beside.track), nullptr, std::move(cues)});
+        }
+        for (unsigned i = 0; i < file_->nb_streams; ++i) {
+            AVStream* stream = file_->streams[i];
+            if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
+            stream->discard = AVDISCARD_ALL;
+            const AVCodecParameters* const picture = videoIndex_ >= 0 ? file_->streams[videoIndex_]->codecpar : nullptr;
+            std::unique_ptr<SubtitleDecoder> decoder = SubtitleDecoder::Open(stream, picture != nullptr ? picture->width : 0, picture != nullptr ? picture->height : 0);
+            if (decoder == nullptr) continue;
+            // Texts are small: every track of them is read, and another one chosen shows at once.
+            if (!decoder->Pictures()) stream->discard = AVDISCARD_DEFAULT;
+            const auto tag = [&](const char* key) {
+                const AVDictionaryEntry* entry = av_dict_get(stream->metadata, key, nullptr, 0);
+                return std::string(entry != nullptr ? entry->value : "");
+            };
+            if ((stream->disposition & AV_DISPOSITION_DEFAULT) != 0 && !lastCaptions_) lastCaptions_ = captions_.size();
+            captions_.push_back({static_cast<int>(i), {tag("title"), tag("language"), (stream->disposition & AV_DISPOSITION_FORCED) != 0, false}, std::move(decoder), {}});
+        }
+        shownCaptions_ = FirstSubtitles(SubtitleTracks(), heard_ < tracks_.size() ? tracks_[heard_].named.language : "");
+        if (shownCaptions_) lastCaptions_ = shownCaptions_, ReadCaptions();
         if (videoIndex_ >= 0) {
             AVStream* stream = file_->streams[videoIndex_];
             const AVRational shape = av_guess_sample_aspect_ratio(file_, stream, nullptr);
@@ -188,6 +214,40 @@ public:
             seek_ = Clock();
         }
         room_.notify_all();
+    }
+    std::vector<SubtitleTrack> SubtitleTracks() const override {
+        std::vector<SubtitleTrack> tracks;
+        for (const Captions& captions : captions_) tracks.push_back(captions.named);
+        return tracks;
+    }
+    std::optional<std::size_t> ShownSubtitles() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return shownCaptions_;
+    }
+    std::optional<std::size_t> SubtitlesToShow() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (captions_.empty()) return std::nullopt;
+        return lastCaptions_.value_or(0);
+    }
+    void SetSubtitles(std::optional<std::size_t> index) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if ((index && *index >= captions_.size()) || index == shownCaptions_) return;
+            shownCaptions_ = index;
+            if (!index) return;
+            lastCaptions_ = index;
+            // A track of pictures is read only while it shows: the film is read again from here to have it.
+            if (!captions_[*index].decoder || !captions_[*index].decoder->Pictures()) return;
+            if (!thread_.joinable()) return ReadCaptions();
+            if (seek_) return;
+            seek_ = Clock();
+        }
+        room_.notify_all();
+    }
+    std::vector<std::shared_ptr<const Subtitle>> Subtitles() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!shownCaptions_) return {};
+        return captions_[*shownCaptions_].cues.At(const_cast<Film*>(this)->Clock() - start_);
     }
     void SetRate(double rate) override {
         {
@@ -371,6 +431,7 @@ private:
             }
             if (packet->stream_index == videoIndex_) Decode(video_, packet, frame, true);
             else if (packet->stream_index == soundIndex_) Decode(sound_, packet, frame, false);
+            else TakeCaptions(packet);
             av_packet_unref(packet);
         }
         av_frame_free(&frame);
@@ -401,6 +462,10 @@ private:
                 asked_ = heard_;
             }
         }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ReadCaptions();
+        }
         av_seek_frame(file_, -1, static_cast<std::int64_t>(to * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
         if (video_ != nullptr) avcodec_flush_buffers(video_);
         if (sound_ != nullptr) avcodec_flush_buffers(sound_);
@@ -409,6 +474,8 @@ private:
         from_ = to;
         lastPicture_ = to;
         std::lock_guard<std::mutex> lock(mutex_);
+        for (Captions& captions : captions_)
+            if (captions.decoder) captions.decoder->Flush(), captions.cues.DropOpen();
         pictures_.clear();
         ring_.clear(), ringRead_ = 0;
         soundStart_.reset();
@@ -416,6 +483,27 @@ private:
         clock_ = to, clockAt_ = Now();
         anchored_ = true, done_ = false, fresh_ = true;
         rate_ = rateAsked_;
+    }
+
+    // Which streams of subtitles are read: every one of texts, of pictures the shown one alone. Before the thread or on it, under the mutex.
+    void ReadCaptions() {
+        for (std::size_t i = 0; i < captions_.size(); ++i)
+            if (captions_[i].decoder && captions_[i].decoder->Pictures()) file_->streams[captions_[i].stream]->discard = shownCaptions_ == i ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+    }
+
+    // The decoding thread's: a packet of a stream of subtitles into its track's cues.
+    void TakeCaptions(const AVPacket* packet) {
+        for (Captions& captions : captions_) {
+            if (captions.stream != packet->stream_index) continue;
+            std::optional<Subtitle> cue = captions.decoder->Decode(packet, start_);
+            if (!cue) return;
+            const bool pictures = captions.decoder->Pictures();
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (pictures) captions.cues.Close(cue->start);
+            if (!cue->text.empty() || !cue->pictures.empty()) captions.cues.Add(std::move(*cue));
+            if (pictures) captions.cues.Keep(kSubtitlePictures, Clock() - start_);
+            return;
+        }
     }
 
     void Decode(AVCodecContext* context, const AVPacket* packet, AVFrame* frame, bool picture) {
@@ -647,6 +735,16 @@ private:
         SoundTrack named;
     };
     std::vector<Track> tracks_;
+    // A track of subtitles: its stream with the decoder, or a file beside the film (-1, its cues whole). The cues are under the mutex,
+    // the decoders the decoding thread's.
+    struct Captions {
+        int stream = -1;
+        SubtitleTrack named;
+        std::unique_ptr<SubtitleDecoder> decoder;
+        SubtitleCues cues;
+    };
+    std::vector<Captions> captions_;
+    std::optional<std::size_t> shownCaptions_, lastCaptions_;   // under the mutex
     std::size_t heard_ = 0;    // the decoding thread's: the track whose decoder is open
     std::size_t asked_ = 0;    // under the mutex
     int displayWidth_ = 0, displayHeight_ = 0;

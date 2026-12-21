@@ -22,8 +22,11 @@ include(CMake/FFmpeg.cmake)
 
 add_executable(Lumen WIN32
     Source/Main.cpp
+    Source/Captions.cpp
     Source/Media/ChapterPictures.cpp
     Source/Media/Media.cpp
+    Source/Media/SubtitleStream.cpp
+    Source/Media/Subtitles.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
     target_sources(Lumen PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
@@ -40,3 +43,13 @@ glassier_target_warnings(Lumen)
 glassier_program(Lumen)
 glassier_kernels(Lumen SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
 ffmpeg_copy_runtime(Lumen)
+
+# The logic with no film, window or card: ctest --preset windows-release.
+enable_testing()
+add_executable(LumenTests Tests/TestSubtitles.cpp Source/Captions.cpp Source/Media/Subtitles.cpp)
+target_include_directories(LumenTests PRIVATE Source)
+target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
+glassier_target_warnings(LumenTests)
+# doctest numbers its test cases with __COUNTER__.
+target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
+add_test(NAME LumenTests COMMAND LumenTests)
