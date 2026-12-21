@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --chapters opens the TV style's chapters popover (--chapter-scroll <lines> scrolls its list, --chapter-hover <row> shows a row as under the pointer), --settings <pane> opens the settings window at a pane, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -268,6 +268,7 @@ int Run(int argc, char** argv) {
         controls->tv.SetChapterPictures(std::make_shared<Lumen::ChapterPictures>(
             *file, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)), static_cast<int>(std::lround(Components::TvChapterThumbnail.height * 2.0)), redraw));
     if (const auto lines = arguments.Value("--chapter-scroll")) controls->tv.ScrollChapters(std::atof(lines->c_str()));
+    if (const auto row = arguments.Value("--chapter-hover")) controls->tv.HoverChapter(std::atoi(row->c_str()));
     std::vector<App::SidebarPane> panes;
     for (App::SidebarPane& pane : App::SettingsPanes())
         if (pane.builtIn == 0) panes.push_back(std::move(pane));

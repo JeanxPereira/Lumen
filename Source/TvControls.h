@@ -8,6 +8,7 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ControlParts.h>
+#include <Glassier/Components/HierarchicalColors.h>
 #include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Platform/MenuHost.h>
 #include <Glassier/Platform/PopoverHost.h>
@@ -101,6 +102,8 @@ public:
     void AskTracks() { speeds_ = true, tracks_ = true; }
     // The chapters popover opened without the pointer, for a capture.
     void AskChapters() { chaptersAsked_ = 40; }
+    // A row of the open list as the pointer over it shows, for a capture.
+    void HoverChapter(int row) { chaptersFlagHover_ = row; }
     // The pictures the chapters' list shows beside the titles.
     void SetChapterPictures(std::shared_ptr<ChapterPictures> pictures) { pictures_ = std::move(pictures); }
     // The open list scrolled by a wheel's lines, for a capture.
@@ -371,6 +374,7 @@ private:
         chaptersScroll_.SetGeometry(chaptersLayout_.list.height, chaptersLayout_.rowsHeight);
         if (chaptersFlagLines_ != 0.0) chaptersScroll_.ScrollLines(chaptersFlagLines_), chaptersFade_.Scrolled(Now());
         TakePictures();
+        chaptersHover_ = chaptersFlagHover_;
         Glassier::Platform::PopoverRequest request;
         request.positioning = C::TvItemHoverFrame(layout_.chaptersItem, layout_.auxiliary.height);
         request.content = chaptersLayout_.content;
@@ -384,7 +388,22 @@ private:
             const double now = Now();
             chaptersScroll_.SetPointsPerPixel(1.0 / scale), chaptersScroll_.Advance(now);
             std::vector<C::ControlOverlay> parts =
-                C::TvChaptersParts(chapters_, chaptersLayout_, {content.x, content.y}, ChapterScroll(scale), chaptersHover_, scheme, *measure_, scale);
+                C::TvChaptersParts(chapters_, chaptersLayout_, {content.x, content.y}, ChapterScroll(scale), -1, scheme, *measure_, scale);
+            // The row under the pointer, Lumen's own look in place of the library's square fill: the accent colour in a continuous
+            // rounded rectangle 4 about the label (concentric with the thumbnail's corners of 8), its texts white.
+            if (chaptersHover_ >= 0) {
+                constexpr double kAbout = 4.0, kCorner = 12.0;
+                const Glassier::Rect label = C::TvChapterLabelFrame(chaptersLayout_, static_cast<std::size_t>(chaptersHover_), {content.x, content.y}, ChapterScroll(scale));
+                const Glassier::Rect& in = chaptersLayout_.list;
+                for (C::ControlOverlay& part : parts)
+                    if (!part.text.empty() && part.frame.y >= label.y && part.frame.y < label.y + label.height) part.color = {1.0f, 1.0f, 1.0f, part.color.a};
+                C::ControlOverlay fill;
+                fill.frame = {label.x - kAbout, label.y - kAbout, label.width + 2.0 * kAbout, label.height + 2.0 * kAbout};
+                fill.cornerRadius = kCorner, fill.continuous = true;
+                fill.color = C::AccentColor(scheme);
+                fill.clip = Glassier::Rect{content.x + in.x - kAbout, content.y + in.y, in.width + 2.0 * kAbout, in.height};
+                parts.insert(parts.begin(), std::move(fill));
+            }
             // The list's overlay scroller while it shows.
             const Glassier::Rect& list = chaptersLayout_.list;
             const C::ScrollIndicatorKnob knob = C::ScrollIndicatorOf({list.height, chaptersLayout_.rowsHeight, chaptersScroll_.Offset(), 0.0, 0.0});
@@ -442,6 +461,7 @@ private:
     std::shared_ptr<ChapterPictures> pictures_;
     std::size_t picturesShown_ = 0;
     double chaptersFlagLines_ = 0.0;
+    int chaptersFlagHover_ = -1;
     Glassier::Components::ScrollPhysics chaptersScroll_;
     Glassier::Components::ScrollIndicatorFade chaptersFade_;
     int chaptersHover_ = -1, chaptersPress_ = -1;
