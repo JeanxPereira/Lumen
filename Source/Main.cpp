@@ -1,8 +1,9 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
+#include "TvControls.h"
 #include "Media/Media.h"
 #include "Pace.h"
 #include "Video/VideoLayer.h"
@@ -66,7 +67,32 @@ int Run(int argc, char** argv) {
 
     const auto video = std::make_shared<Lumen::VideoLayer>();
     const auto black = std::make_shared<Render::Layer>();
-    const auto controls = std::make_shared<Lumen::Controls>(media, resources);
+    // The two styles of controls over the one film: AVKit's and the TV app's; --style tv starts with the second, Tab changes.
+    struct Styles {
+        Lumen::Controls av;
+        Lumen::TvControls tv;
+        bool useTv = false;
+        std::span<Render::Layer* const> Update(Platform::WindowRenderer& renderer, Size body, double scale, Appearance appearance, std::string* why) {
+            return useTv ? tv.Update(renderer, body, scale, appearance, why) : av.Update(renderer, body, scale, appearance, why);
+        }
+        bool Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
+            if (key == Runtime::Key::Tab) {
+                if (phase == Runtime::KeyPhase::Down) useTv = !useTv;
+                return true;
+            }
+            return useTv ? tv.Key(key, phase, modifiers) : av.Key(key, phase, modifiers);
+        }
+        bool Pointer(const Platform::PointerEvent& event) { return useTv ? tv.Pointer(event) : av.Pointer(event); }
+        bool Moving() const { return useTv ? tv.Moving() : av.Moving(); }
+        std::optional<double> Wake() const { return useTv ? tv.Wake() : av.Wake(); }
+        void Release() { av.Release(), tv.Release(); }
+        void Hold() { av.Hold(), tv.Hold(); }
+        void AskSpeeds() { av.AskSpeeds(); }
+        void SetHost(Platform::WindowHost* host) { av.SetHost(host), tv.SetHost(host); }
+        void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
+    };
+    const auto controls = std::make_shared<Styles>(Styles{Lumen::Controls(media, resources), Lumen::TvControls(media, resources)});
+    if (const auto style = arguments.Value("--style")) controls->useTv = *style == "tv";
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
