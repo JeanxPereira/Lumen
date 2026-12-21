@@ -92,11 +92,14 @@ TEST_CASE("Captions: the box holds every line at the bottom of nine tenths of th
     const auto parts = CaptionParts(cues, film, 600.0, 1.0, measure);
     REQUIRE(parts.size() == 3);
     CHECK(parts[1].text == "first");
-    CHECK(parts[2].frame.y + parts[2].frame.height == doctest::Approx(570.0));
+    CHECK(parts[0].frame.y + parts[0].frame.height == 570.0);
+    CHECK(parts[0].frame.x == 444.0);
+    CHECK(parts[0].frame.width == 112.0);
+    CHECK(parts[0].frame.height == 46.0);
     CHECK(parts[2].frame.x == doctest::Approx(450.0));
-    CHECK(parts[0].frame.x == 449.0);
-    CHECK(parts[0].frame.width == 102.0);
-    CHECK(parts[0].frame.height == 42.0);
+    CHECK(parts[2].frame.y - parts[1].frame.y == doctest::Approx(24.0));
+    // As much over the first line as under the last.
+    CHECK(parts[1].frame.y - parts[0].frame.y == doctest::Approx(570.0 - (parts[2].frame.y + parts[2].frame.height)));
     const auto lifted = CaptionParts(cues, film, 500.0, 1.0, measure);
     CHECK(lifted[0].frame.y + lifted[0].frame.height == doctest::Approx(500.0));
     CHECK(CaptionParts({}, film, 600.0, 1.0, measure).empty());

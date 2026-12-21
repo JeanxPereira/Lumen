@@ -12,21 +12,22 @@ namespace {
 
 using namespace Glassier;
 
-constexpr double kRegion = 0.9;        // the subtitles' region in the picture, in its middle
-constexpr double kFontSize = 0.05;     // of the region's height
+constexpr double kRegion = 0.9;                    // the subtitles' region in the picture, in its middle
+constexpr double kFontSize = 0.15 / 3.0 * 0.67;    // of the region's shorter side, to the next whole point
+constexpr double kLineSpacing = 0.2;               // between two lines, of a line's height
 constexpr double kBoxOpacity = 0.5;
-constexpr double kBoxRadius = 4.0;
-constexpr double kBoxInset = 1.0 / 20.0;   // the box about its text, of a line's height
+// Of the font's size: the box's corners, and what it has over its text's width and height, both sides together.
+constexpr double kBoxRadius = 0.23, kBoxWidth = 0.61, kBoxHeight = 0.1;
+constexpr double kSmallSize = 12.0;                // up to this size the text and what the box adds are made whole each by itself
 
 double WidthOf(const std::string& line, double size, double scale, const Components::LabelMeasure& measure) {
     const std::vector<double> carets = measure.BoldOffsets(line, size, scale);
     return carets.empty() ? 0.0 : carets.back();
 }
 
-// The rectangle grown to whole points, as CGRectIntegral grows it.
-Rect Whole(const Rect& r) {
-    const double left = std::floor(r.x), top = std::floor(r.y);
-    return {left, top, std::ceil(r.x + r.width) - left, std::ceil(r.y + r.height) - top};
+// The box's side about a text's.
+double BoxSide(double text, double added, double size) {
+    return size <= kSmallSize ? std::ceil(text) + std::round(added * size) : std::ceil(text + added * size);
 }
 
 bool Continues(char byte) { return (static_cast<unsigned char>(byte) & 0xC0) == 0x80; }
@@ -84,7 +85,7 @@ std::vector<Components::ControlOverlay> CaptionParts(std::span<const std::shared
     if (text.empty()) return parts;
 
     const Rect region{film.x + film.width * (1.0 - kRegion) * 0.5, film.y + film.height * (1.0 - kRegion) * 0.5, film.width * kRegion, film.height * kRegion};
-    const double size = region.height * kFontSize;
+    const double size = std::ceil(std::min(region.width, region.height) * kFontSize);
     const std::vector<std::string> lines = CaptionLines(text, region.width, size, scale, measure);
     if (lines.empty()) return parts;
     std::vector<std::string> seams;
@@ -92,17 +93,19 @@ std::vector<Components::ControlOverlay> CaptionParts(std::span<const std::shared
     std::vector<double> widths;
     for (const std::string& each : lines) widths.push_back(WidthOf(each, size, scale, measure));
     const double widest = *std::max_element(widths.begin(), widths.end());
-    const double height = line * static_cast<double>(lines.size()), inset = line * kBoxInset;
+    const double pitch = line * (1.0 + kLineSpacing);
+    const double height = line + pitch * static_cast<double>(lines.size() - 1);
     const double middle = region.x + region.width * 0.5;
-    const double top = std::min(region.y + region.height, floor - inset) - height;
+    const double across = BoxSide(widest, kBoxWidth, size), down = BoxSide(height, kBoxHeight, size);
     Components::ControlOverlay box;
-    box.frame = Whole({middle - widest * 0.5 - inset, top - inset, widest + inset * 2.0, height + inset * 2.0});
-    box.cornerRadius = kBoxRadius;
+    box.frame = {std::floor(middle - across * 0.5), std::floor(std::min(region.y + region.height, floor) - down), across, down};
+    box.cornerRadius = std::ceil(size * kBoxRadius);
+    const double top = box.frame.y + (down - height) * 0.5;
     box.color = {0.0f, 0.0f, 0.0f, 1.0f}, box.opacity = kBoxOpacity;
     parts.push_back(std::move(box));
     for (std::size_t i = 0; i < lines.size(); ++i) {
         Components::ControlOverlay part;
-        part.frame = {middle - widths[i] * 0.5, top + line * static_cast<double>(i), widths[i], line};
+        part.frame = {middle - widths[i] * 0.5, top + pitch * static_cast<double>(i), widths[i], line};
         part.color = {1.0f, 1.0f, 1.0f, 1.0f};
         part.text = lines[i], part.pointSize = size, part.bold = true;
         parts.push_back(std::move(part));
