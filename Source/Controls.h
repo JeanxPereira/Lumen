@@ -6,6 +6,9 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ControlParts.h>
+#include <Glassier/Components/GlassFlex.h>
+#include <Glassier/Components/GlassInteraction.h>
+#include <Glassier/Material/Glow/GlowTreeLayers.h>
 #include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Components/PlayerControls.h>
 #include <Glassier/Components/ProgressIndicator.h>
@@ -37,6 +40,8 @@ public:
         if (!layers_) {
             layers_ = std::make_unique<Components::ControlLayers>();
             if (!layers_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
+            symbols_ = std::make_unique<Components::ControlLayers>();
+            if (!symbols_->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
             measure_ = Components::MakeSystemLabelMeasure(Asset::SystemFont(assets_), error, assets_);
             if (!measure_) return {};
             menus_ = std::make_unique<Components::MenuOverlay>();
@@ -57,16 +62,33 @@ public:
         visibility_.Advance(now);
         Follow(now);
         body_ = body;
+        // The transport buttons' flex and glow run on, each over its glass at rest.
+        const Rect circles[3] = {layout_.skipBack, layout_.play, layout_.skipForward};
+        for (int i = 0; i < 3; ++i) {
+            std::optional<Components::GlassFlexSettings> settings;
+            if (circles[i].width > 0.0) settings = Components::GlassFlexSettingsOf(Components::GlassFlexVariant::Automatic, {circles[i].width, circles[i].height});
+            glass_[i].Step(settings, circles[i], {0.0, 0.0}, now);
+        }
         const Components::PlayerControlsScene scene = Components::MakePlayerControls(Model(now), body, scale, measure_.get());
         layout_ = scene.layout;
         layers_->Update(renderer.Layers(), scene.parts, scene.glasses, body, scale);
+        symbols_->Update(renderer.Layers(), scene.symbols, {}, body, scale);
         menus_->Update(renderer.Layers(), body, scale);
-        order_ = {&layers_->Root(), &menus_->Root()};
+        order_ = {&layers_->Root()};
+        while (glows_.size() < scene.glows.size()) glows_.push_back(std::make_unique<Material::Glow::GlowTreeLayers>());
+        for (std::size_t i = 0; i < scene.glows.size(); ++i) {
+            glows_[i]->Update(scene.glows[i].values, true, scene.glows[i].frame, scene.glows[i].cornerRadius, scale);
+            order_.push_back(&glows_[i]->Root());
+        }
+        order_.push_back(&symbols_->Root());
+        order_.push_back(&menus_->Root());
         return order_;
     }
     void Release() {
         if (menus_) menus_->Release();
-        menus_.reset(), layers_.reset(), measure_.reset();
+        if (symbols_) symbols_->Release();
+        glows_.clear();
+        menus_.reset(), layers_.reset(), symbols_.reset(), measure_.reset();
     }
     // The window's host, for the full screen button; null as it goes.
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
@@ -87,6 +109,13 @@ public:
         if (menus_ && menus_->Open()) {
             menus_->OnPointer(phase, at, now);
             return true;
+        }
+        // The glasses' flex: a press goes to the one it lands on, everything else to the three.
+        {
+            const Glassier::Rect circles[3] = {layout_.skipBack, layout_.play, layout_.skipForward};
+            for (int i = 0; i < 3; ++i)
+                if (circles[i].width > 0.0 && (phase != Glassier::Runtime::PointerPhase::Down || (visibility_.Shown() && InCircle(circles[i], at))))
+                    glass_[i].Pointer(phase, at, circles[i]);
         }
         if (event.type == Type::Leave || event.type == Type::Cancel) {
             if (event.type == Type::Cancel) EndPress(at, false);
@@ -117,20 +146,23 @@ public:
             } else if (layout_.volumeShown && In(layout_.volumeButton, at)) {
                 press_ = Press::Mute;
             } else if (layout_.displayModeShown && In(layout_.displayMode, at)) {
-                press_ = Press::FullScreen;
+                press_ = Press::FullScreen, Depress(press_, true, now);
             } else if (layout_.barShown && In(layout_.auxiliary, at)) {
                 // The speed button opens its menu at the press; the release may choose in it.
                 asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
             } else if (InCircle(layout_.play, at)) {
-                press_ = Press::Play;
+                press_ = Press::Play, Depress(press_, true, now);
             } else if (layout_.transport.skips && InCircle(layout_.skipBack, at)) {
-                press_ = Press::Back;
+                press_ = Press::Back, Depress(press_, true, now);
             } else if (layout_.transport.skips && InCircle(layout_.skipForward, at)) {
-                press_ = Press::Forward;
+                press_ = Press::Forward, Depress(press_, true, now);
             }
         } else if (event.type == Type::Move && press_ == Press::Knob) {
             scrub_ = Glassier::Components::PlayerScrubberValue(layout_.scrubber, at.x, grab_);
             media_->Seek(*scrub_ * media_->Duration());
+        } else if (event.type == Type::Move && press_ != Press::None && press_ != Press::Knob && press_ != Press::Volume) {
+            // A held button is pressed while the pointer is over it.
+            Depress(press_, Inside(press_, at), now);
         } else if (event.type == Type::Move && press_ == Press::Volume) {
             media_->SetVolume(Glassier::Components::PlayerVolumeValue(layout_.volumeSlider, at.x, grab_));
         } else if (event.type == Type::Up && event.button == 0) {
@@ -180,7 +212,8 @@ public:
     bool Moving() const {
         const double now = Now();
         return now - fadeAt_ < Glassier::Components::PlayerScrubFadeDuration || now - shownAt_ < Glassier::Components::PlayerControlsFadeDuration ||
-               shown_ != visibility_.Shown() || asked_.has_value() || (menus_ && menus_->NeedsFrame());
+               shown_ != visibility_.Shown() || asked_.has_value() || (menus_ && menus_->NeedsFrame()) || glass_[0].NeedsFrame() || glass_[1].NeedsFrame() ||
+               glass_[2].NeedsFrame() || Depressing(now);
     }
     std::optional<double> Wake() const {
         if (const std::optional<double> deadline = visibility_.Deadline()) return std::max(*deadline - Now(), 0.0);
@@ -225,6 +258,8 @@ private:
         model.length = media_->Duration();
         model.opacity = Opacity(now);
         model.transport = Transport(now);
+        for (int i = 0; i < 3; ++i) model.flex[i] = glass_[i].Flex(), model.glow[i] = glass_[i].Glow();
+        for (int i = 0; i < 4; ++i) model.pressed[i] = Pressed(i, now);
         model.fullScreen = host_ != nullptr && host_->IsFullScreen();
         model.top = model.fullScreen ? 0.0 : titleBar_;
         model.fullScreenButton = true;   // showsFullScreenToggleButton, which a program sets: this one does
@@ -232,7 +267,28 @@ private:
         model.volume = media_->Volume(), model.muted = media_->Muted();
         return model;
     }
+    // The pressed look's four buttons: skip back, play, skip forward, full screen; -1 for another press.
+    static int ButtonOf(Press press) { return press == Press::Back ? 0 : press == Press::Play ? 1 : press == Press::Forward ? 2 : press == Press::FullScreen ? 3 : -1; }
+    bool Inside(Press press, Glassier::Point at) const {
+        return press == Press::Back ? InCircle(layout_.skipBack, at) : press == Press::Play ? InCircle(layout_.play, at) :
+               press == Press::Forward ? InCircle(layout_.skipForward, at) : press == Press::FullScreen ? In(layout_.displayMode, at) : false;
+    }
+    void Depress(Press press, bool down, double now) {
+        const int i = ButtonOf(press);
+        if (i < 0 || depress_[i].to == (down ? 1.0 : 0.0)) return;
+        depress_[i] = {Pressed(i, now), down ? 1.0 : 0.0, now};
+    }
+    double Pressed(int i, double now) const {
+        const double t = Glassier::Components::TimingFunctionAt(Glassier::Components::EaseOutPoints, now - depress_[i].at, Glassier::Components::PlayerPressDuration);
+        return depress_[i].from + (depress_[i].to - depress_[i].from) * std::clamp(t, 0.0, 1.0);
+    }
+    bool Depressing(double now) const {
+        for (const Depression& d : depress_)
+            if (now - d.at < Glassier::Components::PlayerPressDuration) return true;
+        return false;
+    }
     void EndPress(Glassier::Point at, bool act) {
+        Depress(press_, false, Now());
         const Press press = std::exchange(press_, Press::None);
         if (press == Press::Knob) {
             media_->SetPaused(!resume_);
@@ -262,6 +318,13 @@ private:
     Press press_ = Press::None;
     double grab_ = 0.0;
     bool resume_ = false, held_ = false, speeds_ = false;
+    struct Depression {
+        double from = 0.0, to = 0.0, at = -1.0;
+    };
+    Depression depress_[4];
+    Glassier::Components::GlassInteraction glass_[3];
+    std::unique_ptr<Glassier::Components::ControlLayers> symbols_;
+    std::vector<std::unique_ptr<Glassier::Material::Glow::GlowTreeLayers>> glows_;
     Glassier::Platform::WindowHost* host_ = nullptr;
     double titleBar_ = 0.0;
     std::optional<double> scrub_;
