@@ -1,0 +1,42 @@
+// A high dynamic range picture the card's video processor made R'G'B' of ten bits, its film's code kept, as a surface's BGRA8 texels
+// (Lumen::VideoLayer through Render::Context::UpdateTextureFrom).
+//
+// Bindings (storage buffers): 0 the pixels, a word each with red in its low bits, rows of the width; 1 the texel words, one per pixel.
+//
+// The processor's own matrix is off by a fraction of a step, which PQ's foot turns into a tint of what is black: the film's Y'CbCr is
+// found again, whole numbers of ten bits, and brought to R'G'B' anew.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "ToneMap.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Arguments
+{
+    uint width;
+    uint height;
+    uint matrix;       // VideoTexels.comp's
+    uint fullRange;
+    ToneMap tone;
+} arguments;
+
+layout(std430, binding = 0) readonly buffer Pixels { uint pixels[]; };
+layout(std430, binding = 1) writeonly buffer Texels { uint texels[]; };
+
+void main()
+{
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= arguments.width || p.y >= arguments.height) return;
+    const uint i = p.y * arguments.width + p.x;
+    const vec3 code = vec3(uvec3(pixels[i], pixels[i] >> 10u, pixels[i] >> 20u) & 0x3FFu) / 1023.0;
+    const vec2 k = arguments.matrix == 0u ? vec2(0.299, 0.114) : arguments.matrix == 1u ? vec2(0.2126, 0.0722) : vec2(0.2627, 0.0593);
+    const vec2 steps = arguments.fullRange != 0u ? vec2(1023.0) : vec2(876.0, 896.0);
+    float y = dot(code, vec3(k.x, 1.0 - k.x - k.y, k.y));
+    const vec2 c = round(vec2(code.b - y, code.r - y) / (2.0 * (1.0 - k.yx)) * steps.y) / steps.y;
+    y = round(y * steps.x) / steps.x;
+    const float r = y + 2.0 * (1.0 - k.x) * c.y, b = y + 2.0 * (1.0 - k.y) * c.x;
+    const vec3 film = vec3(r, (y - k.x * r - k.y * b) / (1.0 - k.x - k.y), b);
+    const uvec3 rgb = uvec3(round(Toned(film, arguments.tone) * 255.0));
+    texels[i] = rgb.b | (rgb.g << 8u) | (rgb.r << 16u) | (255u << 24u);
+}

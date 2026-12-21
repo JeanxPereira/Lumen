@@ -4,6 +4,7 @@
 // the sound's clock.
 
 #include "Media/Subtitles.h"
+#include "Video/ToneMap.h"
 
 #include <cstddef>
 #include <functional>
@@ -30,14 +31,16 @@ struct CardPicture {
     std::shared_ptr<void> keep;   // the decoder's hold on the picture
 };
 
-// One decoded picture, 8 bits a sample, chroma at half the size each way: the luma's rows packed (width x height bytes), then the
-// Cb plane and the Cr plane (each chromaWidth x chromaHeight), or one plane of Cb Cr pairs.
+// One decoded picture, chroma at half the size each way: the luma's rows packed (width x height samples), then the Cb plane and the Cr
+// plane (each chromaWidth x chromaHeight), or one plane of Cb Cr pairs. A sample is a byte, or ten bits in two (`wide`).
 struct VideoFrame {
     int width = 0, height = 0;
     int chromaWidth = 0, chromaHeight = 0;
     bool interleaved = false;
+    bool wide = false;
     int matrix = 1;            // 0 BT.601, 1 BT.709, 2 BT.2020 non-constant luminance
     bool fullRange = false;
+    PictureLight light;
     double seconds = 0.0;      // when it shows, in the file's time
     std::vector<std::byte> planes;
     // Set when the picture stayed on the card; `planes` is empty then.

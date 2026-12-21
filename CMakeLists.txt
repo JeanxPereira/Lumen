@@ -27,6 +27,7 @@ add_executable(Lumen WIN32
     Source/Media/Media.cpp
     Source/Media/SubtitleStream.cpp
     Source/Media/Subtitles.cpp
+    Source/Video/ToneMap.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
     target_sources(Lumen PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
@@ -46,7 +47,7 @@ ffmpeg_copy_runtime(Lumen)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestSubtitles.cpp Source/Captions.cpp Source/Media/Subtitles.cpp)
+add_executable(LumenTests Tests/TestSubtitles.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)

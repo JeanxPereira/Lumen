@@ -1,6 +1,7 @@
 #include "Video/VideoLayer.h"
 
 #include <Glassier/Components/LayerParts.h>
+#include <Glassier/Platform/GpuSurface.h>
 #include <Glassier/Render/Kernel.h>
 #include <LumenKernels.h>
 
@@ -17,15 +18,26 @@ using namespace Glassier;
 
 // VideoTexels.comp's push constants.
 struct Arguments {
-    std::uint32_t width, height, chromaWidth, chromaHeight, interleaved, matrix, fullRange;
+    std::uint32_t width, height, chromaWidth, chromaHeight, interleaved, matrix, fullRange, wide;
+    ToneMap tone;
+};
+
+// CardTexels.comp's.
+struct CardArguments {
+    std::uint32_t width, height, matrix, fullRange;
+    ToneMap tone;
 };
 
 constexpr Render::KernelBinding kBindings[] = {{0, Render::BindingKind::StorageBuffer, false, Render::BindingResource::Storage},
                                                {1, Render::BindingKind::StorageBuffer, false, Render::BindingResource::Storage}};
 
-Render::KernelId Kernel() {
+struct KernelIds {
+    Render::KernelId planes = 0, card = 0;
+};
+
+const KernelIds& LumenKernels() {
     static std::once_flag once;
-    static Render::KernelId id = 0;
+    static KernelIds ids;
     std::call_once(once, [] {
         Render::RegisterKernels();
         Render::Kernel kernel;
@@ -33,9 +45,13 @@ Render::KernelId Kernel() {
         kernel.compute = Kernels::VideoTexelsComp();
         kernel.bindings = kBindings;
         kernel.constantBytes = sizeof(Arguments);
-        id = Render::KernelRegistry::Register(kernel);
+        ids.planes = Render::KernelRegistry::Register(kernel);
+        kernel.name = "LumenCardTexels";
+        kernel.compute = Kernels::CardTexelsComp();
+        kernel.constantBytes = sizeof(CardArguments);
+        ids.card = Render::KernelRegistry::Register(kernel);
     });
-    return id;
+    return ids;
 }
 
 } // namespace
@@ -49,11 +65,12 @@ bool VideoLayer::Show(Platform::WindowRenderer& renderer, const std::shared_ptr<
     }
     if (frame == shown_) return true;
     Render::Context& context = renderer.Context();
-    if (!contents_) contents_ = Render::Contents::Create(context), kernel_ = Kernel();
+    if (!contents_) contents_ = Render::Contents::Create(context), kernel_ = LumenKernels().planes;
     const Arguments arguments{static_cast<std::uint32_t>(frame->width),       static_cast<std::uint32_t>(frame->height),
                               static_cast<std::uint32_t>(frame->chromaWidth), static_cast<std::uint32_t>(frame->chromaHeight),
                               frame->interleaved ? 1u : 0u,                   static_cast<std::uint32_t>(frame->matrix),
-                              frame->fullRange ? 1u : 0u};
+                              frame->fullRange ? 1u : 0u,                     frame->wide ? 1u : 0u,
+                              ToneMap(frame->light)};
     Render::Texture* texture = contents_->Compute(kernel_, frame->planes, std::as_bytes(std::span{&arguments, 1}), frame->width, frame->height,
                                                   (arguments.width + 7) / 8, (arguments.height + 7) / 8, error);
     if (texture == nullptr) return false;
@@ -61,6 +78,12 @@ bool VideoLayer::Show(Platform::WindowRenderer& renderer, const std::shared_ptr<
     layer_.SetContents(texture, frame->width, frame->height);
     shown_ = frame;
     return true;
+}
+
+bool VideoLayer::TakeToned(Render::Context& context, Render::Texture* texture, Platform::GpuSurface& from, const VideoFrame& frame, std::string* error) {
+    const CardArguments arguments{static_cast<std::uint32_t>(from.Width()), static_cast<std::uint32_t>(from.Height()),
+                                  static_cast<std::uint32_t>(frame.matrix), frame.fullRange ? 1u : 0u, ToneMap(frame.light)};
+    return context.UpdateTextureFrom(texture, from, LumenKernels().card, std::as_bytes(std::span{&arguments, 1}), (arguments.width + 7) / 8, (arguments.height + 7) / 8, error);
 }
 
 Size VideoLayer::Fit(Size body, Size display) {

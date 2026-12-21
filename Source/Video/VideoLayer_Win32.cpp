@@ -57,6 +57,7 @@ struct VideoLayer::Card {
     Render::Context* owner = nullptr;
     Render::Texture* texture = nullptr;
     int inWidth = 0, inHeight = 0, outWidth = 0, outHeight = 0;
+    bool high = false;
     const VideoFrame* last = nullptr;
 };
 
@@ -89,7 +90,10 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
         hr = gpu->D3D11Context()->QueryInterface(IID_PPV_ARGS(&card.context));
         if (FAILED(hr)) return Fail(error, "ID3D11DeviceContext::QueryInterface(ID3D11VideoContext1)", hr);
     }
-    if (!card.processor || card.inWidth != frame.width || card.inHeight != frame.height || card.outWidth != width || card.outHeight != height) {
+    if (!card.processor || card.inWidth != frame.width || card.inHeight != frame.height || card.outWidth != width || card.outHeight != height ||
+        card.high != frame.light.High()) {
+        // A high dynamic range film's code passes as it is, ten bits a channel, for the kernel that knows its light.
+        const bool high = frame.light.High();
         card.processor.Reset(), card.kinds.Reset(), card.output.Reset(), card.converted.Reset(), card.inputs.clear();
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -104,7 +108,7 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
         D3D11_TEXTURE2D_DESC description{};
         description.Width = static_cast<UINT>(width), description.Height = static_cast<UINT>(height);
         description.MipLevels = 1, description.ArraySize = 1;
-        description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        description.Format = high ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
         description.SampleDesc = {1, 0};
         description.Usage = D3D11_USAGE_DEFAULT;
         description.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -114,7 +118,7 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
         view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
         hr = card.device->CreateVideoProcessorOutputView(card.converted.Get(), card.kinds.Get(), &view, &card.output);
         if (FAILED(hr)) return Fail(error, "ID3D11VideoDevice::CreateVideoProcessorOutputView", hr);
-        card.surface = Platform::GpuSurface::Create(gpu, width, height, error, Platform::GpuSurface::Kind::Screen);
+        card.surface = Platform::GpuSurface::Create(gpu, width, height, error, high ? Platform::GpuSurface::Kind::Deep : Platform::GpuSurface::Kind::Screen);
         if (!card.surface) return false;
         Render::Context& context = renderer.Context();
         if (card.texture != nullptr) card.owner->ReleaseTexture(card.texture);
@@ -122,6 +126,7 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
         card.texture = context.CreateTexture({width, height, Render::PixelFormat::Bgra8Unorm, 1}, error);
         if (card.texture == nullptr) return false;
         card.inWidth = frame.width, card.inHeight = frame.height, card.outWidth = width, card.outHeight = height;
+        card.high = high;
     }
 
     ID3D11Texture2D* decoded = static_cast<ID3D11Texture2D*>(frame.card->texture);
@@ -144,7 +149,7 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
         card.context->VideoProcessorSetOutputTargetRect(processor, TRUE, &whole);
         card.context->VideoProcessorSetStreamAutoProcessingMode(processor, 0, FALSE);   // the picture as the film has it, no "enhancement"
         card.context->VideoProcessorSetStreamColorSpace1(processor, 0, ColorSpaceOf(frame));
-        card.context->VideoProcessorSetOutputColorSpace1(processor, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+        card.context->VideoProcessorSetOutputColorSpace1(processor, card.high && frame.matrix == 2 ? DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
         stream.Enable = TRUE;
         stream.pInputSurface = input.Get();
@@ -153,7 +158,7 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
     frame.card->unlock();
     if (FAILED(hr)) return Fail(error, "ID3D11VideoContext::VideoProcessorBlt", hr);
     if (!card.surface->CopyFrom(card.converted.Get(), 0, 0, error)) return false;
-    if (!card.owner->UpdateTextureFrom(card.texture, *card.surface, 1.0, error)) return false;
+    if (!(card.high ? TakeToned(*card.owner, card.texture, *card.surface, frame, error) : card.owner->UpdateTextureFrom(card.texture, *card.surface, 1.0, error))) return false;
     layer_.SetContentsOpaque(true);
     layer_.SetContents(card.texture, width, height);
     card.last = &frame;

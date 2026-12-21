@@ -33,4 +33,5 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   chapters; the secondary button opens a menu with the same.
 - Subtitles: the file's own tracks, text or pictures, and the files beside it (`Film.srt`, `Film.pt-BR.srt`), drawn as macOS draws
   them with the caption style chosen in the subtitles menu (Transparent Background, Large Text, Classic, Outline Text). An ASS track shows its text alone, without its styles and places.
-- No rotation from the file's metadata, no HDR tone mapping, no sound on Linux.
+- HDR10 and HLG films on a standard display, tone mapped as macOS does it. No output to an HDR display, no Dolby Vision.
+- No rotation from the file's metadata, no sound on Linux.

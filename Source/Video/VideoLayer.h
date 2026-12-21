@@ -2,7 +2,8 @@
 
 // A film's picture as a Glassier layer. A picture that stayed on the graphics card is converted there, by the card's own video
 // processor, into a surface Direct3D and Vulkan share, and the layer's texture is taken from it: nothing passes through memory. A picture
-// in memory goes up as its planes and a compute kernel writes the texture from them (Kernels/VideoTexels.comp).
+// in memory goes up as its planes and a compute kernel writes the texture from them (Kernels/VideoTexels.comp). A high dynamic range
+// film is brought to the standard display on the way (ToneMap.h), the card's through Kernels/CardTexels.comp.
 
 #include "Media/Media.h"
 
@@ -40,6 +41,9 @@ private:
     struct Card;
     bool ShowCard(Glassier::Platform::WindowRenderer& renderer, const VideoFrame& frame, Glassier::Size pixels, std::string* error);
     void ReleaseCard();
+    // The texture from a surface that holds a high dynamic range film's R'G'B'.
+    static bool TakeToned(Glassier::Render::Context& context, Glassier::Render::Texture* texture, Glassier::Platform::GpuSurface& from, const VideoFrame& frame,
+                          std::string* error);
 
     Glassier::Render::Layer layer_;
     std::unique_ptr<Glassier::Render::Contents> contents_;

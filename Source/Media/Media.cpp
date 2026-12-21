@@ -2,6 +2,7 @@
 
 #include "Media/Audio.h"
 #include "Media/Card.h"
+#include "Media/FrameLight.h"
 #include "Media/SubtitleStream.h"
 
 extern "C" {
@@ -520,20 +521,21 @@ private:
         return static_cast<double>(frame->best_effort_timestamp) * av_q2d(file_->streams[stream]->time_base);
     }
 
-    // A picture in a layout the kernel does not take (more than 8 bits, 4:2:2, 4:4:4, RGB), made 8-bit 4:2:0 on the CPU.
-    const AVFrame* Converted(const AVFrame* frame, bool rgb, bool full) {
+    // A picture in a layout the kernel does not take (more than 8 bits, 4:2:2, 4:4:4, RGB), made 4:2:0 on the CPU, in `to`: 8 bits a
+    // sample, or 10 for a film of high dynamic range.
+    const AVFrame* Converted(const AVFrame* frame, bool rgb, bool full, AVPixelFormat to) {
         const AVPixelFormat format = static_cast<AVPixelFormat>(frame->format);
-        scale_ = sws_getCachedContext(scale_, frame->width, frame->height, format, frame->width, frame->height, AV_PIX_FMT_YUV420P, SWS_BILINEAR,
+        scale_ = sws_getCachedContext(scale_, frame->width, frame->height, format, frame->width, frame->height, to, SWS_BILINEAR,
                                       nullptr, nullptr, nullptr);
         if (scale_ == nullptr) return nullptr;
         // Y'CbCr stays in its own matrix and range; RGB becomes BT.601 in the narrow range.
         const int* table = sws_getCoefficients(SWS_CS_DEFAULT);
         const int range = rgb ? 0 : (full ? 1 : 0);
         sws_setColorspaceDetails(scale_, table, rgb ? 1 : range, table, range, 0, 1 << 16, 1 << 16);
-        if (scratch_ == nullptr || scratch_->width != frame->width || scratch_->height != frame->height) {
+        if (scratch_ == nullptr || scratch_->width != frame->width || scratch_->height != frame->height || scratch_->format != to) {
             if (scratch_ != nullptr) av_frame_free(&scratch_);
             scratch_ = av_frame_alloc();
-            scratch_->format = AV_PIX_FMT_YUV420P, scratch_->width = frame->width, scratch_->height = frame->height;
+            scratch_->format = to, scratch_->width = frame->width, scratch_->height = frame->height;
             if (av_frame_get_buffer(scratch_, 32) < 0) {
                 av_frame_free(&scratch_);
                 return nullptr;
@@ -562,30 +564,36 @@ private:
         if (layout == nullptr || frame->width <= 0 || frame->height <= 0) return;
         const bool rgb = (layout->flags & AV_PIX_FMT_FLAG_RGB) != 0;
         const bool full = frame->color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
-        const bool pairs = format == AV_PIX_FMT_NV12;
+        light_ = LightOf(frame, light_);
+        const bool wide = light_.High();
+        const bool pairs = format == AV_PIX_FMT_NV12 && !wide;
         const AVFrame* source = frame;
-        if (format != AV_PIX_FMT_YUV420P && format != AV_PIX_FMT_YUVJ420P && !pairs) source = Converted(frame, rgb, full);
+        const bool taken = wide ? format == AV_PIX_FMT_YUV420P10LE : format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P || pairs;
+        if (!taken) source = Converted(frame, rgb, full, wide ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P);
         if (source == nullptr) return;
 
         auto picture = std::make_shared<VideoFrame>();
         const int w = frame->width, h = frame->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
         picture->width = w, picture->height = h, picture->chromaWidth = cw, picture->chromaHeight = ch;
         picture->interleaved = pairs;
+        picture->wide = wide;
+        picture->light = light_;
         picture->fullRange = full && !rgb;
         picture->matrix = rgb ? 0 : MatrixOf(frame);
         const std::size_t luma = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
         const std::size_t chroma = static_cast<std::size_t>(cw) * static_cast<std::size_t>(ch);
-        picture->planes.resize((luma + 2 * chroma + 3) / 4 * 4);
+        const int bytes = wide ? 2 : 1;
+        picture->planes.resize(((luma + 2 * chroma) * static_cast<std::size_t>(bytes) + 3) / 4 * 4);
         std::byte* out = picture->planes.data();
         const auto rows = [&out](const std::uint8_t* from, int stride, int bytes, int count) {
             for (int row = 0; row < count; ++row, out += bytes) std::memcpy(out, from + static_cast<std::ptrdiff_t>(row) * stride, static_cast<std::size_t>(bytes));
         };
-        rows(source->data[0], source->linesize[0], w, h);
+        rows(source->data[0], source->linesize[0], w * bytes, h);
         if (pairs) {
             rows(source->data[1], source->linesize[1], 2 * cw, ch);
         } else {
-            rows(source->data[1], source->linesize[1], cw, ch);
-            rows(source->data[2], source->linesize[2], cw, ch);
+            rows(source->data[1], source->linesize[1], cw * bytes, ch);
+            rows(source->data[2], source->linesize[2], cw * bytes, ch);
         }
         Queue(frame, std::move(picture));
     }
@@ -626,6 +634,7 @@ private:
         picture->chromaWidth = (frame->width + 1) / 2, picture->chromaHeight = (frame->height + 1) / 2;
         picture->matrix = MatrixOf(frame);
         picture->fullRange = frame->color_range == AVCOL_RANGE_JPEG;
+        picture->light = light_ = LightOf(frame, light_);
         picture->card = std::move(card);
         Queue(frame, std::move(picture));
     }
@@ -724,6 +733,7 @@ private:
     AVFilterContext* tempoOut_ = nullptr;
     std::int64_t tempoAt_ = 0;
     std::vector<float> paced_;
+    PictureLight light_;   // the last picture's; the decoding thread's
     AVFrame* scratch_ = nullptr;
     AVFrame* fetched_ = nullptr;
     AVBufferRef* card_ = nullptr;

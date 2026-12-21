@@ -1,5 +1,7 @@
 #include "Media/ChapterPictures.h"
 
+#include "Media/FrameLight.h"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -7,6 +9,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -76,11 +79,13 @@ void ChapterPictures::Decode(const std::filesystem::path& file, int width, int h
         }
         if (!got || frame->width <= 0 || frame->height <= 0) continue;
         // Scaled to cover the frame (the sample's shape counted), the middle kept.
+        const PictureLight light = LightOf(frame);
+        const ToneMap tone(light);
         const double aspect = frame->sample_aspect_ratio.num > 0 && frame->sample_aspect_ratio.den > 0 ? av_q2d(frame->sample_aspect_ratio) : 1.0;
         const double shownWidth = frame->width * aspect;
         const double k = std::max(width / shownWidth, static_cast<double>(height) / frame->height);
         const int scaledWidth = std::max(static_cast<int>(std::ceil(shownWidth * k)), width), scaledHeight = std::max(static_cast<int>(std::ceil(frame->height * k)), height);
-        scaler = sws_getCachedContext(scaler, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format), scaledWidth, scaledHeight, AV_PIX_FMT_RGBA,
+        scaler = sws_getCachedContext(scaler, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format), scaledWidth, scaledHeight, AV_PIX_FMT_RGBA64,
                                       SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (scaler == nullptr) {
             av_frame_unref(frame);
@@ -90,17 +95,21 @@ void ChapterPictures::Decode(const std::filesystem::path& file, int width, int h
         const int matrix = frame->colorspace != AVCOL_SPC_UNSPECIFIED ? frame->colorspace : frame->height >= 720 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
         sws_setColorspaceDetails(scaler, sws_getCoefficients(matrix), frame->color_range == AVCOL_RANGE_JPEG ? 1 : 0, sws_getCoefficients(AVCOL_SPC_BT709), 1, 0, 1 << 16,
                                  1 << 16);
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(scaledWidth) * scaledHeight * 4);
-        std::uint8_t* planes[4] = {bytes.data(), nullptr, nullptr, nullptr};
-        int strides[4] = {scaledWidth * 4, 0, 0, 0};
+        std::vector<std::uint16_t> words(static_cast<std::size_t>(scaledWidth) * scaledHeight * 4);
+        std::uint8_t* planes[4] = {reinterpret_cast<std::uint8_t*>(words.data()), nullptr, nullptr, nullptr};
+        int strides[4] = {scaledWidth * 8, 0, 0, 0};
         sws_scale(scaler, frame->data, frame->linesize, 0, frame->height, planes, strides);
         av_frame_unref(frame);
         auto picture = std::make_shared<Glassier::Image>(Glassier::Image::Make(width, height));
         const int left = (scaledWidth - width) / 2, top = (scaledHeight - height) / 2;
         for (int y = 0; y < height; ++y) {
-            const std::uint8_t* from = bytes.data() + (static_cast<std::size_t>(y + top) * scaledWidth + left) * 4;
+            const std::uint16_t* from = words.data() + (static_cast<std::size_t>(y + top) * scaledWidth + left) * 4;
             float* to = picture->rgba.data() + static_cast<std::size_t>(y) * width * 4;
-            for (int x = 0; x < width; ++x, from += 4, to += 4) to[0] = from[0] / 255.0f, to[1] = from[1] / 255.0f, to[2] = from[2] / 255.0f, to[3] = 1.0f;
+            for (int x = 0; x < width; ++x, from += 4, to += 4) {
+                std::array<float, 3> rgb = {from[0] / 65535.0f, from[1] / 65535.0f, from[2] / 65535.0f};
+                if (light.High()) rgb = tone.Apply(rgb);
+                to[0] = rgb[0], to[1] = rgb[1], to[2] = rgb[2], to[3] = 1.0f;
+            }
         }
         {
             const std::lock_guard<std::mutex> lock(mutex_);
