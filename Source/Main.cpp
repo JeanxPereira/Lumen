@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -88,6 +88,7 @@ int Run(int argc, char** argv) {
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
+        void AskTracks() { tv.AskTracks(); }
         void SetHost(Platform::WindowHost* host) { av.SetHost(host), tv.SetHost(host); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
     };
@@ -96,14 +97,21 @@ int Run(int argc, char** argv) {
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (arguments.Has("--scrub")) controls->tv.HoldScrub();
+    if (arguments.Has("--audio")) controls->Hold(), controls->AskTracks();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
     if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
     if (arguments.Has("--mute")) media->SetMuted(true);
+    if (const auto track = arguments.Value("--track")) media->SetSoundTrack(static_cast<std::size_t>(std::atoi(track->c_str())));
+    if (arguments.Has("--tracks"))
+        for (const Lumen::SoundTrack& track : media->SoundTracks()) std::fprintf(stderr, "track: '%s' '%s'\n", track.title.c_str(), track.language.c_str());
+    std::fflush(stderr);
     const double began = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
     const auto frames = std::make_shared<int>(0);
-    content.layers = [media, video, black, controls, capture, frames](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* why) {
+    content.layers = [media, video, black, controls, capture, frames, arguments](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* why) {
+        if (!capture && arguments.Has("--tracks") && ++*frames == 200)
+            std::fprintf(stderr, "heard track %zu at %.2f s\n", media->HeardSoundTrack(), media->Position()), std::fflush(stderr);
         if (capture && ++*frames == 100) {
             Image drawn;
             std::string failure;

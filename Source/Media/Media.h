@@ -42,6 +42,11 @@ struct VideoFrame {
     std::shared_ptr<const CardPicture> card;
 };
 
+// One of a file's sound tracks as the file names it: its title and its language's code, each empty when the file does not say.
+struct SoundTrack {
+    std::string title, language;
+};
+
 class Media {
 public:
     // Null and *error when the file cannot be opened or has neither picture nor sound that FFmpeg decodes.
@@ -59,6 +64,12 @@ public:
     virtual double Volume() const = 0;
     virtual void SetMuted(bool muted) = 0;
     virtual bool Muted() const = 0;
+    // The file's sound tracks that can be decoded, the one heard, and another chosen: the playing goes on from where it is.
+    virtual std::vector<SoundTrack> SoundTracks() const = 0;
+    virtual std::size_t HeardSoundTrack() const = 0;
+    virtual void SetSoundTrack(std::size_t index) = 0;
+    // The file's title tag; empty without one.
+    virtual std::string Title() const = 0;
     // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
     virtual int DisplayWidth() const = 0;
     virtual int DisplayHeight() const = 0;

@@ -42,14 +42,14 @@ public:
             if (!menus_->Prepare(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return {};
         }
         const double now = Now();
-        if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(), asked_->pressed = false, speeds_ = false;
+        if (speeds_ && layout_.auxiliary.width > 0.0) AskMenu(tracks_ ? 1 : 2), asked_->pressed = false, speeds_ = false, tracks_ = false;
         if (asked_) {
             menus_->Show(std::move(*asked_), *measure_, {0.0, 0.0, body.width, body.height}, appearance, scale, now);
             asked_.reset();
         }
         menus_->Step(now);
         // The controls stay while their menu is open.
-        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), SetFill(1, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now);
+        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now);
         visibility_.SetPlaying(!media_->Paused(), now);
         visibility_.Advance(now);
         if (shown_ != visibility_.Shown()) opacityFrom_ = Opacity(now), shown_ = visibility_.Shown(), shownAt_ = now;
@@ -72,6 +72,7 @@ public:
         menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
+    void AskTracks() { speeds_ = true, tracks_ = true; }
     // The timeline held as a scrub holds it, for a capture.
     void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }
     void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
@@ -112,9 +113,11 @@ public:
                 press_ = Press::Mute;
             } else if (InCircle(layout_.displayMode, at)) {
                 press_ = Press::FullScreen, SetFill(0, C::TvItemPressedFill, now);
-            } else if (InCircle(layout_.auxiliary, at)) {
-                // The menu opens at the press; the release may choose in it.
-                AskMenu();
+            } else if (In(Glassier::Components::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), at) && layout_.audioItem.width > 0.0) {
+                // A menu opens at the press; the release may choose in it.
+                AskMenu(1);
+            } else if (In(layout_.auxiliary, at)) {
+                AskMenu(2);
             } else if (InCircle(layout_.play, at)) {
                 press_ = Press::Play, Depress(1, true);
             } else if (InCircle(layout_.skipBack, at)) {
@@ -190,9 +193,12 @@ private:
     // The pointer over the items: 0.1 of white on the one under it, none on the others; a pressed or open one keeps its own.
     void Hover(std::optional<Glassier::Point> at, double now) {
         namespace C = Glassier::Components;
-        const bool over[2] = {at && visibility_.Shown() && InCircle(layout_.displayMode, *at), at && visibility_.Shown() && InCircle(layout_.auxiliary, *at)};
+        const bool shown = at && visibility_.Shown();
+        const bool audio = shown && layout_.audioItem.width > 0.0 && In(C::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), *at);
+        const bool over[3] = {shown && InCircle(layout_.displayMode, *at), audio, shown && !audio && In(layout_.auxiliary, *at)};
         if (press_ != Press::FullScreen) SetFill(0, over[0] ? C::TvItemHoverFill : 0.0, now);
-        if (!open_ && !asked_) SetFill(1, over[1] ? C::TvItemHoverFill : 0.0, now);
+        for (int i = 1; i < 3; ++i)
+            if (!((open_ || asked_) && menu_ == i)) SetFill(i, over[i] ? C::TvItemHoverFill : 0.0, now);
         // The pointer over the upper HUD's controls holds the controls up; leaving them starts the timer again.
         const bool upper = at && visibility_.Shown() && (In(layout_.displayMode, *at) || In(layout_.volume, *at));
         if (upper != over_) over_ = upper, visibility_.SetHeld(held_ || over_ || open_ || press_ == Press::Timeline, now);
@@ -201,8 +207,22 @@ private:
         namespace C = Glassier::Components;
         return scrubFrom_ + (scrubTo_ - scrubFrom_) * std::clamp(C::TimingFunctionAt(C::EaseInEaseOutPoints, now - scrubAt_, C::TvScrubFadeDuration), 0.0, 1.0);
     }
-    void AskMenu() {
-        asked_ = Glassier::Components::TvSpeedMenu(media_->Rate(), layout_.auxiliary, !layout_.description.auxiliaryFull, [media = media_](double rate) { media->SetRate(rate); });
+    // A sound track's name: its title, else its language's code, else its number.
+    std::vector<std::string> TrackNames() const {
+        std::vector<std::string> names;
+        for (const SoundTrack& track : media_->SoundTracks())
+            names.push_back(!track.title.empty() ? track.title : !track.language.empty() ? track.language : "Track " + std::to_string(names.size() + 1));
+        return names;
+    }
+    void AskMenu(int item) {
+        namespace C = Glassier::Components;
+        const auto track = [media = media_](std::size_t index) { media->SetSoundTrack(index); };
+        const auto speed = [media = media_](double rate) { media->SetRate(rate); };
+        menu_ = item == 1 && layout_.audioItem.width > 0.0 ? 1 : 2;
+        const Glassier::Rect audio = C::TvItemHoverFrame(layout_.audioItem, layout_.auxiliary.height), rest = C::TvItemHoverFrame(layout_.speedItem, layout_.auxiliary.height);
+        if (!layout_.description.auxiliaryFull) asked_ = C::TvMoreMenu(TrackNames(), media_->HeardSoundTrack(), media_->Rate(), rest, track, speed);
+        else if (menu_ == 1) asked_ = C::TvAudioMenu(TrackNames(), media_->HeardSoundTrack(), audio, track);
+        else asked_ = C::TvSpeedMenu(media_->Rate(), rest, speed);
     }
 
     static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -271,7 +291,9 @@ private:
         model.sound = media_->HasSound();
         model.volume = media_->Volume(), model.muted = media_->Muted();
         for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value(), model.pressedTint[i] = std::clamp(buttons_[i].tint.Value(), 0.0, 1.0);
-        for (int i = 0; i < 2; ++i) model.itemFill[i] = fills_[i].Value(now);
+        for (int i = 0; i < 3; ++i) model.itemFill[i] = fills_[i].Value(now);
+        model.tracks = !media_->SoundTracks().empty();
+        model.title = media_->Title();
         return model;
     }
 
@@ -288,7 +310,9 @@ private:
     std::optional<double> scrub_;
     std::optional<double> last_;
     bool shown_ = false, held_ = false, speeds_ = false, open_ = false;
-    Fill fills_[2];
+    Fill fills_[3];
+    int menu_ = 2;   // the item whose menu is asked or open: the audio one or the speed one (or More)
+    bool tracks_ = false;
     Glassier::Components::SliderKnobMotion knobs_[2];
     Glassier::Components::SliderKnobPose poses_[2];
     bool over_ = false;

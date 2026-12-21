@@ -83,6 +83,18 @@ public:
         videoIndex_ = av_find_best_stream(file_, AVMEDIA_TYPE_VIDEO, -1, -1, &pictures, 0);
         if (pictures == nullptr) videoIndex_ = -1;
         soundIndex_ = OpenStream(AVMEDIA_TYPE_AUDIO, &sound_, {});
+        // The sound tracks a decoder exists for, in the file's order; the others' packets are not read.
+        for (unsigned i = 0; i < file_->nb_streams; ++i) {
+            const AVStream* stream = file_->streams[i];
+            if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO || avcodec_find_decoder(stream->codecpar->codec_id) == nullptr) continue;
+            if (static_cast<int>(i) == soundIndex_) heard_ = asked_ = tracks_.size();
+            else file_->streams[i]->discard = AVDISCARD_ALL;
+            const auto tag = [&](const char* key) {
+                const AVDictionaryEntry* entry = av_dict_get(stream->metadata, key, nullptr, 0);
+                return std::string(entry != nullptr ? entry->value : "");
+            };
+            tracks_.push_back({static_cast<int>(i), {tag("title"), tag("language")}});
+        }
         if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, "Media: the file has neither a picture nor a sound that can be decoded");
         if (videoIndex_ >= 0) {
             AVStream* stream = file_->streams[videoIndex_];
@@ -144,6 +156,30 @@ public:
         }
         room_.notify_all();
     }
+    std::string Title() const override {
+        const AVDictionaryEntry* entry = av_dict_get(file_->metadata, "title", nullptr, 0);
+        return entry != nullptr ? entry->value : "";
+    }
+    std::vector<SoundTrack> SoundTracks() const override {
+        std::vector<SoundTrack> tracks;
+        if (soundIndex_ >= 0)
+            for (const Track& track : tracks_) tracks.push_back(track.named);
+        return tracks;
+    }
+    std::size_t HeardSoundTrack() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return asked_;
+    }
+    void SetSoundTrack(std::size_t index) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (soundIndex_ < 0 || index >= tracks_.size() || index == asked_) return;
+            asked_ = index;
+            if (seek_) return;   // a seek on its way takes the track with it
+            seek_ = Clock();
+        }
+        room_.notify_all();
+    }
     void SetRate(double rate) override {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -195,9 +231,9 @@ private:
     }
 
     // The best stream of a kind with its decoder open; -1 when there is none.
-    int OpenStream(AVMediaType kind, AVCodecContext** context, const CardDevice& device) {
+    int OpenStream(AVMediaType kind, AVCodecContext** context, const CardDevice& device, int wanted = -1) {
         const AVCodec* codec = nullptr;
-        const int index = av_find_best_stream(file_, kind, -1, -1, &codec, 0);
+        const int index = av_find_best_stream(file_, kind, wanted, -1, &codec, 0);
         if (index < 0 || codec == nullptr) return -1;
         AVCodecContext* made = avcodec_alloc_context3(codec);
         if (made == nullptr) return -1;
@@ -337,6 +373,25 @@ private:
     // The decoding thread's: the file read again from the key picture at or before `to` (the file's time), what waited dropped, the
     // clock set there. Pictures and sound before `to` are decoded and not kept.
     void Jump(double to) {
+        // Another sound track was chosen: its decoder takes the place of the one that was heard.
+        std::size_t asked;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            asked = asked_;
+        }
+        if (sound_ != nullptr && asked != heard_ && asked < tracks_.size()) {
+            AVCodecContext* made = nullptr;
+            if (OpenStream(AVMEDIA_TYPE_AUDIO, &made, {}, tracks_[asked].stream) == tracks_[asked].stream) {
+                file_->streams[soundIndex_]->discard = AVDISCARD_ALL;
+                file_->streams[tracks_[asked].stream]->discard = AVDISCARD_DEFAULT;
+                avcodec_free_context(&sound_);
+                sound_ = made, soundIndex_ = tracks_[asked].stream, heard_ = asked;
+            } else {
+                if (made != nullptr) avcodec_free_context(&made);
+                std::lock_guard<std::mutex> lock(mutex_);
+                asked_ = heard_;
+            }
+        }
         av_seek_frame(file_, -1, static_cast<std::int64_t>(to * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
         if (video_ != nullptr) avcodec_flush_buffers(video_);
         if (sound_ != nullptr) avcodec_flush_buffers(sound_);
@@ -578,6 +633,13 @@ private:
     AVPixelFormat cardFormat_ = AV_PIX_FMT_NONE;
     bool shared_ = false;   // the card's device is the window's: pictures stay on it
     int videoIndex_ = -1, soundIndex_ = -1;
+    struct Track {
+        int stream = -1;
+        SoundTrack named;
+    };
+    std::vector<Track> tracks_;
+    std::size_t heard_ = 0;    // the decoding thread's: the track whose decoder is open
+    std::size_t asked_ = 0;    // under the mutex
     int displayWidth_ = 0, displayHeight_ = 0;
     double start_ = 0.0, duration_ = 0.0;
     double lastPicture_ = 0.0, pictureStep_ = 0.0;   // the decoding thread's
