@@ -5,9 +5,10 @@
       "name": "windows",
       "displayName": "Windows - Clang - Ninja Multi-Config",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/Build/${presetName}",
+      "binaryDir": "$env{LOCALAPPDATA}/LumenBuild",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "cacheVariables": {
+        "GLASSIER_PROGRAMS_DIR": "$env{LOCALAPPDATA}/Glassier/Apps",
         "CMAKE_CXX_COMPILER": "C:/Program Files/LLVM/bin/clang++.exe",
         "CMAKE_RC_COMPILER": "C:/Program Files/LLVM/bin/llvm-rc.exe",
         "CMAKE_LINKER_TYPE": "LLD"

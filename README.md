@@ -15,8 +15,10 @@ requires, and the Vulkan SDK must be installed.
 ```
 cmake --preset windows
 cmake --build --preset windows-release
-Build\windows\Release\Lumen.exe <file>
 ```
+
+`Lumen.exe <file>` is then in `%LOCALAPPDATA%\Glassier\Apps`, with the programs of Glassier; the build tree is
+`%LOCALAPPDATA%\LumenBuild`.
 
 On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.
 

@@ -37,5 +37,6 @@ target_link_libraries(Lumen PRIVATE GlassierApp FFmpeg)
 # Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
 target_compile_definitions(Lumen PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
 glassier_target_warnings(Lumen)
+glassier_program(Lumen)
 glassier_kernels(Lumen SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
 ffmpeg_copy_runtime(Lumen)
