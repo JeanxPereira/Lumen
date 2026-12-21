@@ -116,6 +116,11 @@ public:
     }
 
     bool HasVideo() const override { return videoIndex_ >= 0; }
+    bool HasSound() const override { return soundIndex_ >= 0; }
+    void SetVolume(double volume) override { volume_ = static_cast<float>(std::clamp(volume, 0.0, 1.0)); }
+    double Volume() const override { return volume_; }
+    void SetMuted(bool muted) override { muted_ = muted; }
+    bool Muted() const override { return muted_; }
     int DisplayWidth() const override { return displayWidth_; }
     int DisplayHeight() const override { return displayHeight_; }
     double Duration() const override { return duration_; }
@@ -280,7 +285,9 @@ private:
     std::size_t Pull(float* out, std::size_t frames) {
         std::lock_guard<std::mutex> lock(mutex_);
         const std::size_t had = std::min(frames, Sound());
-        std::memcpy(out, ring_.data() + ringRead_, had * Audio::kChannels * sizeof(float));
+        const float gain = muted_ ? 0.0f : volume_.load();
+        const float* in = ring_.data() + ringRead_;
+        for (std::size_t i = 0; i < had * Audio::kChannels; ++i) out[i] = in[i] * gain;
         ringRead_ += had * Audio::kChannels;
         if (ringRead_ >= (std::size_t {1} << 18)) {
             ring_.erase(ring_.begin(), ring_.begin() + static_cast<std::ptrdiff_t>(ringRead_));
@@ -589,6 +596,8 @@ private:
     std::optional<double> soundStart_;
     double clock_ = 0.0, clockAt_ = 0.0;
     std::optional<double> seek_;
+    std::atomic<float> volume_{1.0f};
+    std::atomic<bool> muted_{false};
     double rate_ = 1.0, rateAsked_ = 1.0;   // the speed of what is decoded now, and the one asked for (taken at the next jump)
     double heardAtStart_ = 0.0;   // the output's count when the sound now playing began
     bool anchored_ = false, paused_ = false, done_ = false, stop_ = false;

@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --speeds opens the speed menu, --rate <n> starts at a speed, --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -70,6 +70,8 @@ int Run(int argc, char** argv) {
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
     if (const auto rate = arguments.Value("--rate")) media->SetRate(std::atof(rate->c_str()));
+    if (const auto volume = arguments.Value("--volume")) media->SetVolume(std::atof(volume->c_str()));
+    if (arguments.Has("--mute")) media->SetMuted(true);
     const double began = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     App::WindowContent content;
     const auto capture = arguments.Value("--capture");
@@ -113,7 +115,9 @@ int Run(int argc, char** argv) {
         std::atomic<bool> stop{false};
     };
     const auto pacing = std::make_shared<Pacing>();
-    options.hosted = [pacing](Platform::WindowHost* host) {
+    controls->SetTitleBar(Window::TitleBarHeightOf(options.toolbar));
+    options.hosted = [pacing, controls](Platform::WindowHost* host) {
+        controls->SetHost(host);
         std::lock_guard<std::mutex> lock(pacing->mutex);
         pacing->host = host;
     };

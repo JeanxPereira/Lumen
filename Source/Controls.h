@@ -68,6 +68,10 @@ public:
         if (menus_) menus_->Release();
         menus_.reset(), layers_.reset(), measure_.reset();
     }
+    // The window's host, for the full screen button; null as it goes.
+    void SetHost(Glassier::Platform::WindowHost* host) { host_ = host; }
+    // The safe area's top: the title bar's height in a window, none in full screen.
+    void SetTitleBar(double height) { titleBar_ = height; }
     // The controls held shown, for a check with no pointer.
     void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
     // The speed menu opened as its button would, for a check with no pointer.
@@ -104,6 +108,16 @@ public:
                 if (!caught) media_->Seek(*scrub_ * media_->Duration());
                 visibility_.SetScrubbing(true);
                 fadeFrom_ = Transport(now), fadeTo_ = 0.0, fadeAt_ = now;
+            } else if (layout_.volumeShown && (In(layout_.volumeKnob, at) || In(layout_.volumeSlider, at))) {
+                // The slider: dragging it unmutes.
+                const bool caught = In(layout_.volumeKnob, at);
+                press_ = Press::Volume, grab_ = caught ? at.x - layout_.volumeKnob.x : layout_.volumeKnob.width * 0.5;
+                media_->SetMuted(false);
+                if (!caught) media_->SetVolume(Glassier::Components::PlayerVolumeValue(layout_.volumeSlider, at.x, grab_));
+            } else if (layout_.volumeShown && In(layout_.volumeButton, at)) {
+                press_ = Press::Mute;
+            } else if (layout_.displayModeShown && In(layout_.displayMode, at)) {
+                press_ = Press::FullScreen;
             } else if (layout_.barShown && In(layout_.auxiliary, at)) {
                 // The speed button opens its menu at the press; the release may choose in it.
                 asked_ = Glassier::Components::PlayerSpeedMenu(media_->Rate(), layout_.auxiliary, [media = media_](double rate) { media->SetRate(rate); });
@@ -117,6 +131,8 @@ public:
         } else if (event.type == Type::Move && press_ == Press::Knob) {
             scrub_ = Glassier::Components::PlayerScrubberValue(layout_.scrubber, at.x, grab_);
             media_->Seek(*scrub_ * media_->Duration());
+        } else if (event.type == Type::Move && press_ == Press::Volume) {
+            media_->SetVolume(Glassier::Components::PlayerVolumeValue(layout_.volumeSlider, at.x, grab_));
         } else if (event.type == Type::Up && event.button == 0) {
             EndPress(at, true);
         }
@@ -142,6 +158,14 @@ public:
         case Key::End:
             if (down) media_->Seek(media_->Duration());
             return true;
+        case Key::Up:
+        case Key::Down:
+            // The volume by a sixteenth, unmuting.
+            if (down && !modifiers.option && !modifiers.control) {
+                media_->SetMuted(false);
+                media_->SetVolume(media_->Volume() + (key == Key::Up ? 1.0 : -1.0) * Glassier::Components::PlayerVolumeStep);
+            }
+            return true;
         case Key::Left:
         case Key::Right:
             // Option alone: the film's start or end. The frame's step and the scan are not written.
@@ -164,7 +188,7 @@ public:
     }
 
 private:
-    enum class Press { None, Play, Back, Forward, Knob };
+    enum class Press { None, Play, Back, Forward, Knob, Volume, Mute, FullScreen };
 
     static double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static bool In(const Glassier::Rect& r, Glassier::Point p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height; }
@@ -173,7 +197,7 @@ private:
         return r.width > 0.0 && dx * dx + dy * dy <= r.width * r.width * 0.25;
     }
     bool Over(Glassier::Point p) const {
-        return (layout_.barShown && In(layout_.bar, p)) || InCircle(layout_.play, p) || InCircle(layout_.skipBack, p) || InCircle(layout_.skipForward, p);
+        return (layout_.barShown && In(layout_.bar, p)) || (layout_.volumeShown && In(layout_.volume, p)) || (layout_.displayModeShown && In(layout_.displayMode, p)) || InCircle(layout_.play, p) || InCircle(layout_.skipBack, p) || InCircle(layout_.skipForward, p);
     }
     double Value() const {
         const double duration = media_->Duration();
@@ -201,6 +225,11 @@ private:
         model.length = media_->Duration();
         model.opacity = Opacity(now);
         model.transport = Transport(now);
+        model.fullScreen = host_ != nullptr && host_->IsFullScreen();
+        model.top = model.fullScreen ? 0.0 : titleBar_;
+        model.fullScreenButton = true;   // showsFullScreenToggleButton, which a program sets: this one does
+        model.sound = media_->HasSound();
+        model.volume = media_->Volume(), model.muted = media_->Muted();
         return model;
     }
     void EndPress(Glassier::Point at, bool act) {
@@ -211,6 +240,10 @@ private:
             visibility_.SetScrubbing(false);
             const double now = Now();
             fadeFrom_ = Transport(now), fadeTo_ = 1.0, fadeAt_ = now;
+        } else if (act && press == Press::Mute && In(layout_.volumeButton, at)) {
+            media_->SetMuted(!media_->Muted());
+        } else if (act && press == Press::FullScreen && In(layout_.displayMode, at)) {
+            if (host_ != nullptr) host_->ToggleFullScreen();
         } else if (act && press == Press::Play && InCircle(layout_.play, at)) {
             media_->SetPaused(!media_->Paused());
         } else if (act && press == Press::Back && InCircle(layout_.skipBack, at)) {
@@ -229,6 +262,8 @@ private:
     Press press_ = Press::None;
     double grab_ = 0.0;
     bool resume_ = false, held_ = false, speeds_ = false;
+    Glassier::Platform::WindowHost* host_ = nullptr;
+    double titleBar_ = 0.0;
     std::optional<double> scrub_;
     double fadeFrom_ = 1.0, fadeTo_ = 1.0, fadeAt_ = -1e9;
     std::unique_ptr<Glassier::Components::LabelMeasure> measure_;

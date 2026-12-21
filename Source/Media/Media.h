@@ -52,6 +52,13 @@ public:
     virtual void Begin(const CardDevice& device) = 0;
 
     virtual bool HasVideo() const = 0;
+    // Whether the film has sound that is heard.
+    virtual bool HasSound() const = 0;
+    // The sound's loudness, 0 to 1 (the samples are multiplied by it), and whether it is muted, which leaves the loudness as it is.
+    virtual void SetVolume(double volume) = 0;
+    virtual double Volume() const = 0;
+    virtual void SetMuted(bool muted) = 0;
+    virtual bool Muted() const = 0;
     // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
     virtual int DisplayWidth() const = 0;
     virtual int DisplayHeight() const = 0;
