@@ -49,7 +49,7 @@ public:
         }
         menus_->Step(now);
         // The controls stay while their menu is open.
-        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now);
+        if (open_ != menus_->Open()) open_ = menus_->Open(), visibility_.SetHeld(held_ || open_ || over_, now), (menu_ > 0 ? SetFill(menu_, open_ ? Glassier::Components::TvItemPressedFill : 0.0, now) : void());
         visibility_.SetPlaying(!media_->Paused(), now);
         visibility_.Advance(now);
         if (shown_ != visibility_.Shown()) opacityFrom_ = Opacity(now), shown_ = visibility_.Shown(), shownAt_ = now;
@@ -72,6 +72,8 @@ public:
         menus_.reset(), layers_.reset(), measure_.reset();
     }
     void AskSpeeds() { speeds_ = true; }
+    // A menu of the window's own (the context menu), shown over the controls.
+    void Ask(Glassier::Components::MenuRequest request) { asked_ = std::move(request), menu_ = 0; }
     void AskTracks() { speeds_ = true, tracks_ = true; }
     // The timeline held as a scrub holds it, for a capture.
     void HoldScrub() { press_ = Press::Timeline, scrubFrom_ = 1.0, scrubTo_ = 1.0, Hold(); }

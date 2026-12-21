@@ -98,6 +98,8 @@ public:
     void Hold() { visibility_.SetPointerOverControls(true), held_ = true; }
     // The speed menu opened as its button would, for a check with no pointer.
     void AskSpeeds() { speeds_ = true; }
+    // A menu of the window's own (the context menu), shown over the controls.
+    void Ask(Glassier::Components::MenuRequest request) { asked_ = std::move(request); }
 
     // True when a frame is wanted.
     bool Pointer(const Glassier::Platform::PointerEvent& event) {

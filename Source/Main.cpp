@@ -1,5 +1,5 @@
 // A film in a Glassier window: Lumen <file>, under the player controls (Controls.h). --dark and --light choose the appearance for this run,
-// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
+// --no-activate leaves the focus where it is, --timing prints the frame stages' times at the end, --controls holds the controls shown, --context opens the film's menu, --glass <0..1> sets how much the glass is tinted, --audio opens the TV style's audio menu, --scrub holds the TV style's timeline as a scrub does, --speeds opens the speed menu, --rate <n> starts at a speed, --style tv starts with the TV app's controls (Tab changes between the two), --volume <0 to 1> and --mute set the sound, --capture <png> writes the
 // window's picture as it was after a hundred frames (a check that needs no screenshot).
 #include "CommandLine.h"
 #include "Controls.h"
@@ -8,7 +8,9 @@
 #include "Pace.h"
 #include "Video/VideoLayer.h"
 
+#include <Glassier/Components/GlassPreference.h>
 #include <Glassier/Components/LayerParts.h>
+#include <Glassier/Material/Recipe/GlassRecipe.h>
 #include <Glassier/Platform/ImageIo.h>
 #include <Glassier/Runtime/Timing.h>
 #include <GlassierApp/App.h>
@@ -19,6 +21,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -72,6 +75,7 @@ int Run(int argc, char** argv) {
         Lumen::Controls av;
         Lumen::TvControls tv;
         bool useTv = false;
+        std::shared_ptr<Lumen::Media> media = {};
         std::span<Render::Layer* const> Update(Platform::WindowRenderer& renderer, Size body, double scale, Appearance appearance, std::string* why) {
             return useTv ? tv.Update(renderer, body, scale, appearance, why) : av.Update(renderer, body, scale, appearance, why);
         }
@@ -82,17 +86,66 @@ int Run(int argc, char** argv) {
             }
             return useTv ? tv.Key(key, phase, modifiers) : av.Key(key, phase, modifiers);
         }
-        bool Pointer(const Platform::PointerEvent& event) { return useTv ? tv.Pointer(event) : av.Pointer(event); }
+        bool Pointer(const Platform::PointerEvent& event) {
+            // The secondary button opens the film's menu where it was pressed, unless a menu is already open there.
+            if (event.type == Platform::PointerEvent::Type::Down && event.button == 1) {
+                Context(event.position, true);
+                return true;
+            }
+            return useTv ? tv.Pointer(event) : av.Pointer(event);
+        }
+        // The film's menu: what the controls do, then the controls' style.
+        void Context(Point at, bool pressed) {
+            using Components::MenuItem;
+            const auto item = [](std::string title, std::function<void()> action, bool checked = false) {
+                MenuItem made;
+                made.title = std::move(title), made.action = std::move(action), made.checked = checked;
+                return made;
+            };
+            Components::MenuRequest request;
+            request.items.push_back(item(media->Paused() ? "Play" : "Pause", [media = media] { media->SetPaused(!media->Paused()); }));
+            if (media->HasSound()) request.items.push_back(item(media->Muted() ? "Unmute" : "Mute", [media = media] { media->SetMuted(!media->Muted()); }));
+            MenuItem speed = item("Playback Speed", {});
+            for (const double rate : Components::TvDefaultSpeeds())
+                speed.submenu.push_back(item(Components::TvSpeedTitle(rate), [media = media, rate] { media->SetRate(rate); }, media->Rate() == rate));
+            request.items.push_back(std::move(speed));
+            if (const std::vector<Lumen::SoundTrack> tracks = media->SoundTracks(); tracks.size() > 1) {
+                MenuItem audio = item("Audio", {});
+                for (std::size_t i = 0; i < tracks.size(); ++i) {
+                    const std::string name = !tracks[i].title.empty() ? tracks[i].title : !tracks[i].language.empty() ? tracks[i].language : "Track " + std::to_string(i + 1);
+                    audio.submenu.push_back(item(name, [media = media, i] { media->SetSoundTrack(i); }, media->HeardSoundTrack() == i));
+                }
+                request.items.push_back(std::move(audio));
+            }
+            if (host != nullptr) request.items.push_back(item(host->IsFullScreen() ? "Exit Full Screen" : "Enter Full Screen", [host = host] { host->ToggleFullScreen(); }));
+            request.items.push_back(MenuItem::Separator());
+            MenuItem style = item("Controls", {});
+            style.submenu.push_back(item("AVKit", [this] { useTv = false; }, !useTv));
+            style.submenu.push_back(item("TV", [this] { useTv = true; }, useTv));
+            request.items.push_back(std::move(style));
+            request.at = at, request.pressed = pressed;
+            if (useTv) tv.Ask(std::move(request));
+            else av.Ask(std::move(request));
+        }
+        void SetTint(float amount) {
+            tint = amount;
+            // Past 1 it is the increased case (the one Reduce Transparency shares).
+            Material::Recipe::SetSystemGlassDiffusion(amount > 1.0f ? Material::Recipe::GlassDiffusionValue{1.0f, true} : Material::Recipe::GlassDiffusionValue{amount, false});
+        }
+        Platform::WindowHost* host = nullptr;
+        float tint = Components::GlassTintAmountDefault;
         bool Moving() const { return useTv ? tv.Moving() : av.Moving(); }
         std::optional<double> Wake() const { return useTv ? tv.Wake() : av.Wake(); }
         void Release() { av.Release(), tv.Release(); }
         void Hold() { av.Hold(), tv.Hold(); }
         void AskSpeeds() { av.AskSpeeds(), tv.AskSpeeds(); }
         void AskTracks() { tv.AskTracks(); }
-        void SetHost(Platform::WindowHost* host) { av.SetHost(host), tv.SetHost(host); }
+        void SetHost(Platform::WindowHost* window) { host = window, av.SetHost(window), tv.SetHost(window); }
         void SetTitleBar(double height) { av.SetTitleBar(height), tv.SetTitleBar(height); }
     };
-    const auto controls = std::make_shared<Styles>(Styles{Lumen::Controls(media, resources), Lumen::TvControls(media, resources)});
+    const auto controls = std::make_shared<Styles>(Styles{Lumen::Controls(media, resources), Lumen::TvControls(media, resources), false, media});
+    if (const auto tint = arguments.Value("--glass")) controls->SetTint(static_cast<float>(std::atof(tint->c_str())));
+    if (arguments.Has("--context")) controls->Hold(), controls->Context({420.0, 180.0}, false);
     if (const auto style = arguments.Value("--style")) controls->useTv = *style == "tv";
     if (arguments.Has("--controls")) controls->Hold();
     if (arguments.Has("--speeds")) controls->Hold(), controls->AskSpeeds();
