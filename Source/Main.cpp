@@ -261,6 +261,7 @@ int Run(int argc, char** argv) {
     options.body = BodyFor(*media);
     options.pictureContent = true;
     options.activates = !arguments.Has("--no-activate");
+    options.drawsCovered = capture.has_value();
     // The appearance is the stage's: the saved one, the settings window's choice, or the flag's for this run.
     const auto stage = std::make_shared<App::Stage>();
     stage->FollowSaved();
