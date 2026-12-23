@@ -275,9 +275,8 @@ public:
 
     std::shared_ptr<const VideoFrame> Frame() override {
         std::lock_guard<std::mutex> lock(mutex_);
-        const double clock = Clock();
-        while (pictures_.size() >= 2 && pictures_[1]->seconds <= clock) pictures_.pop_front();
-        if (!pictures_.empty() && (pictures_.front()->seconds <= clock || !shown_ || fresh_)) {
+        DropPassed();
+        if (!pictures_.empty() && (pictures_.front()->seconds <= Clock() || !shown_ || fresh_)) {
             shown_ = pictures_.front();
             pictures_.pop_front();
             fresh_ = false;
@@ -378,6 +377,13 @@ private:
         return clock_;
     }
 
+    // The pictures whose time has passed, all but the last. A window that is not seen takes none: they would fill the room, and the reading
+    // would rest with the sound still to come. Under the mutex.
+    void DropPassed() {
+        const double clock = Clock();
+        while (pictures_.size() >= 2 && pictures_[1]->seconds <= clock) pictures_.pop_front();
+    }
+
     // Whether the reading rests. Under the mutex.
     bool Full() const {
         const double sound = static_cast<double>(Sound()) / Audio::kRate;
@@ -412,7 +418,10 @@ private:
             std::optional<double> seek;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                room_.wait_for(lock, std::chrono::milliseconds(10), [&] { return stop_ || seek_ || (!over && !Full()); });
+                room_.wait_for(lock, std::chrono::milliseconds(10), [&] {
+                    DropPassed();
+                    return stop_ || seek_ || (!over && !Full());
+                });
                 if (stop_) break;
                 seek = std::exchange(seek_, std::nullopt);
                 if (!seek && (over || Full())) continue;
