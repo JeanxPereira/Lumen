@@ -26,8 +26,7 @@ public:
     void SetPictures(std::shared_ptr<ChapterPictures> pictures) { pictures_ = std::move(pictures); }
 
     // Opens it, pointing at `button`; `measure` outlives it. False when the film has no chapters or it cannot open.
-    bool Show(Glassier::Platform::WindowHost& host, const Glassier::Rect& button, const Glassier::Components::LabelMeasure& measure, Glassier::Appearance appearance,
-              std::function<void()> closed);
+    bool Show(Glassier::Platform::WindowHost& host, const Glassier::Rect& button, const Glassier::Components::LabelMeasure& measure, std::function<void()> closed);
     bool Open() const { return popover_ && popover_->Open(); }
     // A chapter's picture came: the open list shows it.
     void Follow();

@@ -94,8 +94,8 @@ Size Player::Body() const {
 
 App::WindowContent Player::Content() {
     App::WindowContent content;
-    content.layers = [this](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* error) {
-        return Draw(renderer, parent, body, scale, appearance, error);
+    content.layers = [this](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance, std::string* error) {
+        return Draw(renderer, parent, body, scale, error);
     };
     content.pointer = [this](const Platform::PointerEvent& event) { return Pointer(event); };
     content.key = [this](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) { return Key(key, phase, modifiers); };
@@ -106,7 +106,7 @@ App::WindowContent Player::Content() {
 }
 
 // Bottom first: the black around the picture, the picture, the subtitles, the controls, their menu.
-bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance, std::string* error) {
+bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, std::string* error) {
     const double now = Now();
     if (!menus_->Prepare(renderer, error)) return false;
     black_.SetBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -117,12 +117,12 @@ bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Siz
     if (!video_.Show(renderer, media_->Frame(), {shown.width * scale, shown.height * scale}, error)) return false;
     Style& controls = Controls();
     std::vector<Render::Layer*> over;
-    if (!controls.Update({renderer, body, scale, appearance, now}, over, error)) return false;
+    if (!controls.Update({renderer, body, scale, now}, over, error)) return false;
     Render::Layer* const subtitles = captions_.Update(renderer, body, scale, controls.CaptionInset(), error);
     if (subtitles == nullptr) return false;
     std::vector<Render::Layer*> order{&black_, &video_.Root(), subtitles};
     order.insert(order.end(), over.begin(), over.end());
-    order.push_back(&menus_->Update(renderer, body, scale, appearance, now));
+    order.push_back(&menus_->Update(renderer, body, scale, now));
     Components::ArrangeSublayers(parent, order);
     return true;
 }

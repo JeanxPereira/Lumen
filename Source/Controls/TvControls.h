@@ -73,7 +73,6 @@ private:
     Glassier::Components::SliderKnobMotion knobs_[2];
     Glassier::Components::SliderKnobPose poses_[2];
     std::optional<double> last_;   // the last frame's time
-    Glassier::Appearance appearance_ = Glassier::Appearance::Dark;
     int chaptersWait_ = 40;        // frames before the popover a check asked for: what is behind it is read as it opens
 };
 
