@@ -5,7 +5,6 @@
 #include <Glassier/Components/GlassFlex.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <utility>
 
 namespace Lumen {
@@ -37,7 +36,7 @@ bool AvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, 
     const C::PlayerControlsScene scene = C::MakePlayerControls(Model(now), stage.body, stage.scale, measure_.get());
     layout_ = scene.layout;
     Place();
-    DrawGlasses(stage, scene);
+    layers_->Update(stage.renderer.Layers(), scene.parts, scene.glasses, stage.body, stage.scale);
     symbols_->Update(stage.renderer.Layers(), scene.symbols, {}, stage.body, stage.scale);
     order.push_back(&layers_->Root());
     while (glows_.size() < scene.glows.size()) glows_.push_back(std::make_unique<Material::Glow::GlowTreeLayers>());
@@ -47,24 +46,6 @@ bool AvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, 
     }
     order.push_back(&symbols_->Root());
     return true;
-}
-
-void AvControls::DrawGlasses(const Stage& stage, const C::PlayerControlsScene& scene) {
-    if (!adaptive_) {
-        layers_->Update(stage.renderer.Layers(), scene.parts, scene.glasses, stage.body, stage.scale);
-        return;
-    }
-    std::vector<C::ControlGlass> glasses = scene.glasses;
-    for (C::ControlGlass& glass : glasses)
-        if (glass.shape.configuration.Variant == Material::Recipe::GlassVariant::Regular) glass.shape.configuration.Options |= Material::Recipe::GlassOptionAdaptive;
-    layers_->SetTime(stage.now);
-    layers_->Update(stage.renderer.Layers(), scene.parts, glasses, stage.body, stage.scale);
-    seen_.resize(std::max(seen_.size(), glasses.size()), -1.0f);
-    for (std::size_t i = 0; i < glasses.size(); ++i)
-        if (const std::optional<float> luminance = layers_->AdaptedLuminance(i); luminance && seen_[i] != *luminance) {
-            seen_[i] = *luminance;
-            std::fprintf(stderr, "Lumen: glass %zu luminance %.5f, %s\n", i, *luminance, layers_->Adapted(i) == Appearance::Dark ? "dark" : "light");
-        }
 }
 
 void AvControls::Release() {
@@ -244,6 +225,7 @@ C::PlayerControlsModel AvControls::Model(double now) const {
     for (std::size_t i = 0; i < pressed_.size(); ++i) model.pressed[i] = pressed_[i].Value(now);
     model.fullScreen = FullScreen();
     model.top = Top();
+    model.dimmed = true;   // showsDimmingLayer, a program's too: the white symbols are lost on a bright film without it
     model.fullScreenButton = true;   // showsFullScreenToggleButton, which a program sets: this one does
     model.sound = media_->HasSound();
     model.subtitles = !media_->SubtitleTracks().empty();

@@ -6,7 +6,7 @@
 //       --timing prints the frames' times and the film's at the end.
 // Either: --style tv, --dark, --light, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds,
 //   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
-//   settings window, --adaptive has AVKit's glasses follow the film, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
+//   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
 //   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
@@ -69,7 +69,6 @@ void PreparePlayer(const App::Arguments& arguments, Lumen::Player& player) {
         Material::Recipe::SetSystemGlassDiffusion({std::min(amount, 1.0f), amount > 1.0f});
     }
     player.SetTvStyle(arguments.Value("--style").value_or("") == "tv");
-    player.Av().SetAdaptive(arguments.Has("--adaptive"));
     if (arguments.Has("--popups")) player.OpenMenus().SetInWindows();
     if (const auto lines = arguments.Value("--chapter-scroll")) player.Tv().Chapters().SetScrolled(Number(*lines));
     if (const auto row = arguments.Value("--chapter-hover")) player.Tv().Chapters().SetHovered(std::atoi(row->c_str()));
