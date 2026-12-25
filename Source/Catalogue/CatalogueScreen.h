@@ -3,10 +3,9 @@
 // The catalogue over the person's folders, composed as the TV app's (Evidence: VideosUI, Tv*26B131.md): a sidebar, a page of shelves, the
 // films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves, from what
 // lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves. Search is a row of the sidebar as it is there;
-// what its page looks like is not read, and is Lumen's own.
+// what its page looks like is not read, and is Lumen's own, as is the page of a film's versions, from which a stream is chosen.
 //
-// Open seams: StreamChoice (the first stream that opens is played), ShelfPan (a shelf turns by its arrows alone; a touchpad's pan across it
-// does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read), BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
+// Open seams: ShelfPan (a shelf turns by its arrows alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read), BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
 #include "Catalogue/Folders.h"
 #include "Controls/Style.h"
 #include "Library.h"
@@ -15,6 +14,7 @@
 #include "Photon/Catalogues.h"
 #include "Photon/FindStreams.h"
 #include "Photon/Search.h"
+#include "Photon/Streams.h"
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/HostingView.h>
@@ -77,7 +77,12 @@ public:
 private:
     void Deliver();
     void DeliverAddOns();
+    // A video of the title told, as the add-ons are asked for it; none when no title is.
+    std::optional<Photon::Wanted> WantedOf(const std::string& video) const;
     void PlayTold(const std::string& video, bool fromStart = false);
+    // The page of a film's versions, and one of them played.
+    void Choose(Photon::Wanted wanted);
+    void PlayVersion(const Photon::Stream& stream);
     void Open(Photon::Wanted wanted);
     void LookNext();   // the add-ons asked what comes after the last episode seen of each show
     void Find();   // the add-ons asked for the words
@@ -96,6 +101,7 @@ private:
     std::array<std::unique_ptr<Stills>, 4> fetched_;   // the pictures that have to be fetched, some at a time
     Photon::Catalogues catalogues_;
     Photon::Search search_;
+    Photon::Streams streams_;
     Folders folders_;
 };
 

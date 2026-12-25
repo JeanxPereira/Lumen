@@ -61,6 +61,7 @@ struct Manifest {
 
 struct Subtitles {
     std::string id, language, label, url;
+    bool operator==(const Subtitles&) const = default;
 };
 
 struct Stream {
@@ -77,6 +78,7 @@ struct Stream {
     std::string bingeGroup, filename, videoHash;
     std::optional<std::uint64_t> videoSize;
     bool notWebReady = false;
+    bool operator==(const Stream&) const = default;
 
     // An http or https address: what this player plays.
     bool Playable() const;

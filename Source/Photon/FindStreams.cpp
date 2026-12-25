@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -27,13 +28,32 @@ bool Offers(const std::vector<Addon>& addOns, const std::string& type, const std
 
 std::string FileOf(const Stream& stream) { return !stream.videoHash.empty() ? stream.videoHash : stream.filename; }
 
+std::vector<Stream> StreamsWithin(const std::vector<Addon>& addOns, const Wanted& wanted, std::stop_token stop) {
+    const Film& film = wanted.film;
+    if (!wanted.streams.empty() || !film.within) return wanted.streams;
+    Meta meta;
+    if (AskMeta(addOns, film.type, film.title, std::move(stop), &meta)) return {};
+    const auto at = std::ranges::find(meta.videos, film.video, &Video::id);
+    return at != meta.videos.end() ? at->streams : std::vector<Stream>();
+}
+
+std::string WhyNone(const std::vector<std::optional<StreamsAnswer>>& answers, bool nobody) {
+    bool offered = false, torrents = false, answered = nobody;   // with no one to ask, no one was silent
+    for (const std::optional<StreamsAnswer>& each : answers) {
+        if (!each) continue;
+        answered = answered || !each->failure || each->failure.fault == Fault::NotFound;
+        for (const Stream& stream : each->streams) offered = true, torrents = torrents || stream.kind == Stream::Kind::Torrent;
+    }
+    return torrents   ? "Your add-ons only have it as a torrent, which Lumen does not play."
+           : offered  ? "Your add-ons only have it on another site or app."
+           : answered ? "None of your add-ons has it."
+                      : "Your add-ons did not answer.";
+}
+
 FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted, std::stop_token stop, std::chrono::milliseconds grace) {
     const Film& film = wanted.film;
     std::vector<std::optional<StreamsAnswer>> answers(addOns.size());
-    std::vector<Stream> within = wanted.streams;
-    if (Meta meta; within.empty() && film.within && !AskMeta(addOns, film.type, film.title, stop, &meta))
-        if (const auto at = std::ranges::find(meta.videos, film.video, &Video::id); at != meta.videos.end()) within = at->streams;
-    if (!within.empty()) {
+    if (std::vector<Stream> within = StreamsWithin(addOns, wanted, stop); !within.empty()) {
         answers.assign(1, StreamsAnswer {0, {}, std::move(within)});
     } else {
         std::mutex mutex;
@@ -69,22 +89,10 @@ FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted,
         });
     }
     FoundStreams result;
-    // With no one to ask, no one was silent.
-    bool offered = false, torrents = false, answered = !film.within && !Offers(addOns, film.type, film.video);
-    for (const std::optional<StreamsAnswer>& each : answers) {
-        if (!each) continue;
-        answered = answered || !each->failure || each->failure.fault == Fault::NotFound;
-        for (const Stream& stream : each->streams) {
-            offered = true, torrents = torrents || stream.kind == Stream::Kind::Torrent;
-            if (stream.Playable()) result.streams.push_back(stream);
-        }
-    }
+    for (const std::optional<StreamsAnswer>& each : answers)
+        if (each) std::ranges::copy_if(each->streams, std::back_inserter(result.streams), &Stream::Playable);
     std::ranges::stable_sort(result.streams, {}, [&](const Stream& stream) { return Away(stream, film); });
-    if (!result.streams.empty()) return result;
-    result.why = torrents   ? "Your add-ons only have it as a torrent, which Lumen does not play."
-                 : offered  ? "Your add-ons only have it on another site or app."
-                 : answered ? "None of your add-ons has it."
-                            : "Your add-ons did not answer.";
+    if (result.streams.empty()) result.why = WhyNone(answers, !film.within && !Offers(addOns, film.type, film.video));
     return result;
 }
 

@@ -5,6 +5,7 @@
 #include "Catalogue/Told.h"
 #include "Controls/Ramp.h"
 #include "Photon/Kept.h"
+#include "Photon/Version.h"
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ActionButton.h>
@@ -64,6 +65,12 @@ struct CatalogueModel {
     std::map<std::string, Photon::Film> after;   // what a show of the add-ons goes on with, by the key of its last episode seen
     // The add-on's film being opened, by its key, and the one that did not with the reason.
     std::string opening, refused, why;
+    std::optional<Photon::Wanted> choosing;                 // the film whose versions are shown, over the page it was asked for on
+    std::shared_ptr<const Photon::StreamList> versions = std::make_shared<const Photon::StreamList>();
+    std::string chosen;                                     // the address of the one that is being opened or was refused; empty: none was chosen
+    std::function<void(const std::string& video)> choose;   // the versions of a video of the title told
+    std::function<void(Photon::Film)> chooseOf;             // of one played before, or the one after it
+    std::function<void(const Photon::Stream&)> playVersion;
     std::function<bool(const Title&)> offered;           // whether an add-on may have it
     std::function<void(const std::string& video, bool fromStart)> play;  // a video of the title told
     std::function<void(Photon::Film)> goOn;              // one played before, or the one after it
@@ -167,8 +174,9 @@ struct CatalogueModel {
         actions.redraw();
     }
     // The search's page, with nothing over it.
-    bool Searches() const { return section == Section::Search && title.empty() && listing.empty(); }
+    bool Searches() const { return section == Section::Search && title.empty() && listing.empty() && !choosing; }
     void Back() {
+        if (choosing) return Open(title);
         if (title.empty()) listing.clear();
         Open({});
     }
@@ -191,6 +199,7 @@ struct CatalogueModel {
     // A title's page over the one shown; none: back to that one.
     void Open(std::string id) {
         GiveUp();
+        choosing.reset();
         title = std::move(id);
         if (changed) changed();
         if (sidebarChanged) sidebarChanged();
@@ -291,8 +300,9 @@ struct Card {
     std::string art = {};          // a picture's file in place of the film's own
     bool tall = false;             // a poster
     std::string film = {};         // an add-on's film, by its key: the status is its own
+    std::function<void()> versions = {};   // the button over it, while the pointer is there, that shows them
     State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
-    State<bool> pointed = false;
+    State<int> pointed = 0;        // 1: the card, 2: its button
     // Another picture makes it another card: it keeps the one it has.
     std::string Key() const { return id + " " + art; }
     Element body() const {
@@ -317,14 +327,23 @@ struct Card {
                           .Overlay(C::TextBlock(Words(name, 13.0, kWhite, Weight::Bold), {.limit = 3, .widest = width - 24.0}).Padding(12.0), {Leading, Bottom});
         }
         if (bare || (now && !now->picture)) picture = std::move(picture).Overlay(C::SymbolImage("film", 30.0, Symbol::MediumLightScalars, White(0.35f)));
-        std::vector<Element> lines{std::move(picture)
-                                       .Overlay(Rounded(White(0.1f), kRadius, 0.5))
-                                       .Overlay(Rounded(kWhite, kRadius, 2.0).Opacity(*pointed ? 1.0 : 0.0))
-                                       .Overlay(C::TapArea(action, {}, [pointed = pointed, hovered = hovered](bool in) {
-                                           if (hovered) hovered(in);
-                                           if (*pointed != in) Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.15), [&] { pointed.Set(in); });
-                                       }))
-                                       .Frame(width, height)};
+        // Going from the card to its button tells both, in either order.
+        const auto tells = [&](int place) {
+            return [pointed = pointed, hovered = hovered, place](bool in) {
+                if (*pointed == (in ? place : 0) || (!in && *pointed != place)) return;
+                if (hovered) hovered(in);
+                Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.15), [&] { pointed.Set(in ? place : 0); });
+            };
+        };
+        picture = std::move(picture).Overlay(Rounded(White(0.1f), kRadius, 0.5)).Overlay(Rounded(kWhite, kRadius, 2.0).Opacity(*pointed != 0 ? 1.0 : 0.0)).Overlay(C::TapArea(action, {}, tells(1)));
+        if (versions && *pointed != 0)
+            picture = std::move(picture).Overlay(C::Shape(C::ShapeKind::Circle, *pointed == 2 ? kWhite : Color{0.0f, 0.0f, 0.0f, 0.6f})
+                                                     .Overlay(C::SymbolImage("list.bullet", 13.0, Symbol::MediumSemiboldScalars, *pointed == 2 ? kBlack : kWhite))
+                                                     .Overlay(C::TapArea(versions, {}, tells(2)))
+                                                     .Frame(28.0, 28.0)
+                                                     .Padding(8.0),
+                                                 {Trailing, Top});
+        std::vector<Element> lines{std::move(picture).Frame(width, height)};
         if (tall) return std::move(lines.front());
         const auto line = [&](Element text, double top) { lines.push_back(std::move(text).Padding(Runtime::EdgeInsets{top, 0.0, 0.0, 0.0})); };
         if (!over.empty()) line(Line(over, 11.0, White(kFaded)), 8.0);
@@ -334,7 +353,7 @@ struct Card {
         return VStack({Leading, 0.0}, std::move(lines)).Frame(width, std::nullopt, {Leading, Top});
     }
     bool operator==(const Card& other) const {
-        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && film == other.film && !action == !other.action;
+        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && film == other.film && !action == !other.action && !versions == !other.versions;
     }
 };
 
@@ -682,6 +701,7 @@ Element TitlePage(const Model& model, const Title& title) {
             std::vector<Element> buttons{PlayButton{(opening ? "opening " : "told ") + key, opening ? "Opening\xE2\x80\xA6" : played > 0.0 ? TimeText(*seen) : "Play", opening ? 0.0 : played, opening ? "xmark" : "play.fill",
                                                     [model = model.get(), which, opening] { opening ? model->GiveUp() : model->play(which, false); }}};
             if (!opening && played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), which] { model->play(which, true); }).Id("again " + key));
+            if (!opening) buttons.push_back(C::ActionButton("Versions", "", [model = model.get(), which] { model->choose(which); }).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge).Id("versions " + key));
             below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
             if (!model->refused.empty()) below(C::TextBlock(Words(model->why, 13.0, White(kFaded)), {.limit = 2, .widest = 280.0}), 10.0);
         }
@@ -709,6 +729,7 @@ Element TitlePage(const Model& model, const Title& title) {
                 Card card{model, each.id, {}, (each.season == 0 ? "SPECIAL " : "EPISODE ") + std::to_string(each.episode), std::move(label), ToldNote(*model, film, DayText(each.released)), false, 0.0,
                           offered ? std::function<void()>([model = model.get(), which = each.id] { model->play(which, false); }) : std::function<void()>(), {}, SeenCopy(*model, film), each.still};
                 card.film = film, card.status = card.seen && WatchedOf(*card.seen) != Watched::No;
+                if (offered) card.versions = [model = model.get(), which = each.id] { model->choose(which); };
                 shelf.cards.push_back(std::move(card));
                 continue;
             }
@@ -739,6 +760,7 @@ Element HomePage(const Model& model) {
             const std::string key = on->Key();
             Card card{model, id, {}, on->season ? Photon::EpisodeWords(*on->season, on->episode) : std::string(), on->name, ToldNote(*model, key, model->SeenOf(key) == nullptr ? "Next Episode" : ""), true, 0.0,
                       [model = model.get(), on = *on] { model->goOn(on); }, {}, SeenCopy(*model, key), !on->still.empty() ? on->still : !on->backdrop.empty() ? on->backdrop : on->poster};
+            card.versions = [model = model.get(), on = *on] { model->chooseOf(on); };
             card.film = key, card.status = card.under.empty();   // one line or the other: the page stays where it is
             going.cards.push_back(std::move(card));
             continue;
@@ -811,6 +833,94 @@ Element ListingPage(const Model& model, const Photon::Listing& listing) {
     return Grid(model, GridStyle::Poster, std::move(heading), std::move(cards));
 }
 
+// One of a film's versions: how sharp it is, what its add-on says of it and how large it is.
+struct VersionRow {
+    Model model;
+    Photon::Stream stream;
+    double width = 0.0;
+    std::string note = {};      // under the size
+    std::string refused = {};   // why it did not open
+    bool opening = false;
+    State<bool> pointed = false;
+    Element body() const {
+        constexpr double kQuality = 104.0, kSize = 104.0, kSide = 16.0, kGap = 16.0;
+        const Photon::Version version = Photon::VersionOf(stream);
+        const double middle = std::max(1.0, width - 2.0 * (kSide + kGap) - kQuality - kSize);
+        const auto small = [](const std::string& words, float opacity) { return Line(words, 11.0, White(opacity)); };
+        std::vector<Element> sharp{Line(version.quality.empty() ? "\xE2\x80\x94" : version.quality, 17.0, version.quality.empty() ? White(kSecondary) : kWhite, Weight::Bold)};
+        if (!version.range.empty()) sharp.push_back(small(version.range, kFaded));
+        std::vector<Element> told{C::TextBlock(Words(version.title, 13.0, kWhite, Weight::Semibold), {.limit = 2, .widest = middle})};
+        for (const std::string& words : {version.about, version.name})
+            if (!words.empty()) told.push_back(C::TextBlock(Words(words, 11.0, White(kSecondary)), {.limit = 2, .widest = middle}));
+        if (!refused.empty()) told.push_back(C::TextBlock(Words(refused, 13.0, kWhite), {.widest = middle}));
+        std::vector<Element> side;
+        if (!version.size.empty()) side.push_back(Line(version.size, 13.0, kWhite, Weight::Medium));
+        if (const std::string words = opening ? "Opening\xE2\x80\xA6" : note; !words.empty()) side.push_back(small(words, kFaded));
+        return HStack({.spacing = kGap}, VStack({Leading, 2.0}, std::move(sharp)).Frame(kQuality, std::nullopt, {Leading, Center}), VStack({Leading, 3.0}, std::move(told)).Frame(middle, std::nullopt, {Leading, Center}),
+                      VStack({Trailing, 2.0}, std::move(side)).Frame(kSize, std::nullopt, {Trailing, Center}))
+            .Padding(Runtime::EdgeInsets{10.0, kSide, 10.0, kSide})
+            .Background(Rounded(White(*pointed ? 0.14f : 0.07f), kRadius))
+            .Overlay(C::TapArea([model = model.get(), stream = stream, opening = opening] { opening ? model->GiveUp() : model->playVersion(stream); }, {},
+                                [pointed = pointed](bool in) {
+                                    if (*pointed != in) Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.15), [&] { pointed.Set(in); });
+                                }));
+    }
+    bool operator==(const VersionRow& other) const { return stream == other.stream && width == other.width && note == other.note && refused == other.refused && opening == other.opening; }
+};
+
+// The versions of a film, by add-on; the one it was last played from before them.
+Element VersionsPage(const Model& model) {
+    constexpr double kApart = 8.0;
+    const Photon::StreamList& list = *model->versions;
+    const Photon::Film& film = model->choosing->film;
+    const std::string key = film.Key();
+    const Seen* const seen = model->SeenOf(key);
+    const std::string file = seen != nullptr && seen->from ? seen->from->file : std::string();
+    const double width = PageWidth(*model) - 2.0 * kPageMargin;
+    struct Group {
+        std::string name;
+        std::vector<VersionRow> rows;
+    };
+    auto groups = std::make_shared<std::vector<Group>>();
+    std::size_t count = 0;
+    bool found = false;
+    for (const Photon::StreamGroup& each : list.groups) {
+        Group group{each.addOn, {}};
+        for (const Photon::Stream& stream : each.streams) {
+            const bool chosen = !model->chosen.empty() && stream.address == model->chosen;
+            VersionRow row{model, stream, width, {}, chosen && model->refused == key ? model->why : std::string(), chosen && model->opening == key};
+            ++count;
+            if (!found && !file.empty() && Photon::FileOf(stream) == file) {
+                found = true, row.note = each.addOn;
+                groups->insert(groups->begin(), Group{"Last Played", {std::move(row)}});
+            } else {
+                group.rows.push_back(std::move(row));
+            }
+        }
+        if (!group.rows.empty()) groups->push_back(std::move(group));
+    }
+    std::vector<Element> heading{Line(film.Words(), 17.0, kWhite, Weight::Bold)};
+    if (count > 0) heading.push_back(Line(list.asking ? "Asking your add-ons\xE2\x80\xA6" : Number(count, "version", "versions"), 13.0, White(kSecondary)));
+    // Beside the button that goes back.
+    std::vector<Element> page{HStack({.spacing = 6.0}, std::move(heading)).Padding(Runtime::EdgeInsets{0.0, 28.0, 0.0, 0.0})};
+    if (count == 0) {
+        page.push_back(Line(list.asking ? "Asking your add-ons\xE2\x80\xA6" : list.why, 17.0, White(kSecondary), Weight::Bold).Frame(width, std::max(1.0, model->body.height - 2.0 * (model->top + 48.0))));
+    } else {
+        std::vector<Runtime::LazySection> sections(groups->size());
+        for (std::size_t i = 0; i < groups->size(); ++i) {
+            const Group& group = (*groups)[i];
+            if (!group.name.empty()) sections[i].header = Line(group.name, 15.0, kWhite, Weight::Bold).Padding(Runtime::EdgeInsets{12.0, 0.0, 2.0, 0.0});
+            sections[i].count = group.rows.size();
+            sections[i].row = [groups, i](std::size_t j) { return Element((*groups)[i].rows[j]).Id("version " + (*groups)[i].name + " " + std::to_string(i) + " " + std::to_string(j)); };
+        }
+        page.push_back(Runtime::LazyVStack({.alignment = Leading, .spacing = kApart}, std::move(sections)));
+    }
+    std::string left = list.silent.empty() ? std::string() : Joined(list.silent, ", ") + " did not answer.";
+    if (count > 0 && list.torrents > 0) left += (left.empty() ? "" : " ") + Number(list.torrents, "torrent is", "torrents are") + " left out: Lumen does not play them.";
+    if (!left.empty()) page.push_back(C::TextBlock(Words(left, 13.0, White(kSecondary)), {.widest = width}).Padding(Runtime::EdgeInsets{16.0, 0.0, 0.0, 0.0}));
+    return VStack({Leading, 4.0}, std::move(page)).Padding(Runtime::EdgeInsets{model->top + 16.0, kSidebar + kPageMargin, kPageMargin, kPageMargin});
+}
+
 constexpr double kSearchField = 36.0, kSearchTop = 8.0;
 
 Element SearchBar(const Model& model) {
@@ -868,7 +978,10 @@ struct PageView {
         std::vector<Element> layers{C::Shape(C::ShapeKind::Rectangle, kGround)};
         const Photon::Listing* const listing = model->ListingShown();
         const bool searches = model->Searches();
-        if (!searches && title == nullptr && model->titles->empty() && model->listings.empty() && std::ranges::none_of(model->films, [](const Seen& film) { return film.from.has_value(); })) {
+        if (model->choosing) {
+            const std::string page = "versions " + model->choosing->film.Key();
+            layers.push_back(Element(C::ScrollContainer{{.model = model->ScrollOf(page)}, VersionsPage(model)}).Id("page " + page));
+        } else if (!searches && title == nullptr && model->titles->empty() && model->listings.empty() && std::ranges::none_of(model->films, [](const Seen& film) { return film.from.has_value(); })) {
             layers.push_back(EmptyPage(model));
         } else {
             const std::string page = title != nullptr ? title->id : listing != nullptr ? listing->id : std::to_string(static_cast<int>(model->section));
@@ -880,7 +993,7 @@ struct PageView {
                                                                  : HomePage(model);
             layers.push_back(Element(C::ScrollContainer{{.model = model->ScrollOf(page)}, std::move(content)}).Id("page " + page));
         }
-        if (title != nullptr || listing != nullptr)
+        if (title != nullptr || listing != nullptr || model->choosing)
             layers.push_back(RoundButton("chevron.backward", [model = model.get()] { model->Back(); }).Padding(Runtime::EdgeInsets{model->top + 8.0, kSidebar + 16.0, 0.0, 0.0}).Id("back"));
         return ZStack(Runtime::Alignment{Leading, Top}, std::move(layers)).Frame(model->body.width, model->body.height, {Leading, Top});
     }
@@ -909,7 +1022,7 @@ struct SidebarView {
 } // namespace
 
 CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::AddOns& addOns, Actions actions)
-    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), catalogues_(actions_.redraw), search_(actions_.redraw), folders_(actions_.redraw) {
+    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), catalogues_(actions_.redraw), search_(actions_.redraw), streams_(actions_.redraw), folders_(actions_.redraw) {
     model_->actions = actions_, model_->stills = stills_.get();
     for (std::size_t i = 0; i < fetched_.size(); ++i) fetched_[i] = std::make_unique<Stills>(actions_.redraw), model_->fetched[i] = fetched_[i].get();
     model_->offered = [this](const Title& title) {
@@ -918,6 +1031,11 @@ CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::Add
     };
     model_->play = [this](const std::string& video, bool fromStart) { PlayTold(video, fromStart); };
     model_->goOn = [this](Photon::Film film) { Open({std::move(film)}); };
+    model_->choose = [this](const std::string& video) {
+        if (std::optional<Photon::Wanted> wanted = WantedOf(video)) Choose(std::move(*wanted));
+    };
+    model_->chooseOf = [this](Photon::Film film) { Choose({std::move(film)}); };
+    model_->playVersion = [this](const Photon::Stream& stream) { PlayVersion(stream); };
     model_->find = [this] { Find(); };
     model_->look = [this](const std::string& type, const std::string& id) { catalogues_.Look(type, id); };
     // Only Cinemeta is told the names of the person's files, while it is on (the pane says so).
@@ -940,6 +1058,8 @@ CatalogueScreen::~CatalogueScreen() = default;
 void CatalogueScreen::Show(std::vector<Seen> films) {
     model_->films = std::move(films), model_->Index();
     LookNext();
+    // The addresses of the versions listed before a film was played may have expired.
+    if (model_->choosing) streams_.Ask(addOns_.Active(), *model_->choosing);
     if (model_->changed) model_->changed();
 }
 
@@ -974,11 +1094,11 @@ void CatalogueScreen::LookNext() {
     }
 }
 
-void CatalogueScreen::PlayTold(const std::string& video, bool fromStart) {
-    if (!model_->told) return;
+std::optional<Photon::Wanted> CatalogueScreen::WantedOf(const std::string& video) const {
+    if (!model_->told) return std::nullopt;
     const Title& title = *model_->told;
     const auto [type, id] = ToldOf(title.id);
-    Photon::Wanted wanted{{type, id, video}, {}, fromStart};
+    Photon::Wanted wanted{{type, id, video}};
     Photon::Film& film = wanted.film;
     film.name = title.name, film.poster = title.poster, film.backdrop = title.backdrop;
     if (const auto at = std::ranges::find(title.videos, video, &Video::id); at != title.videos.end()) film.season = at->season, film.episode = at->episode, film.still = at->still;
@@ -987,13 +1107,39 @@ void CatalogueScreen::PlayTold(const std::string& video, bool fromStart) {
         if (video == id) film.video = Photon::VideoToPlay(*meta).value_or(id);
         if (const auto at = std::ranges::find(meta->videos, film.video, &Photon::Video::id); at != meta->videos.end()) wanted.streams = at->streams, film.within = !at->streams.empty();
     }
+    return wanted;
+}
+
+void CatalogueScreen::PlayTold(const std::string& video, bool fromStart) {
+    std::optional<Photon::Wanted> wanted = WantedOf(video);
+    if (!wanted) return;
+    wanted->fromStart = fromStart;
+    Open(std::move(*wanted));
+}
+
+void CatalogueScreen::Choose(Photon::Wanted wanted) {
+    model_->GiveUp();
+    model_->ScrollOf("versions " + wanted.film.Key())->SetOffset(0.0);
+    streams_.Ask(addOns_.Active(), wanted);
+    model_->versions = streams_.Read();
+    model_->choosing = std::move(wanted);
+    if (model_->changed) model_->changed();
+    actions_.redraw();
+}
+
+void CatalogueScreen::PlayVersion(const Photon::Stream& stream) {
+    if (!model_->choosing) return;
+    model_->GiveUp();
+    Photon::Wanted wanted = *model_->choosing;
+    wanted.streams = {stream};
     Open(std::move(wanted));
+    model_->chosen = stream.address;
 }
 
 void CatalogueScreen::Open(Photon::Wanted wanted) {
     const std::string key = wanted.film.Key();
     if (model_->opening == key) return;
-    model_->opening = key, model_->refused.clear();
+    model_->opening = key, model_->refused.clear(), model_->chosen.clear();
     actions_.openTold(std::move(wanted));
     if (model_->changed) model_->changed();
     actions_.redraw();
@@ -1011,7 +1157,11 @@ void CatalogueScreen::Refused(std::string why) {
 void CatalogueScreen::DeliverAddOns() {
     // The list changed while the library is open: another add-on may be on, or know what the files lack.
     bool changed = revision_ != 0 && addOns_.Revision() != revision_;
-    if (changed) Read();
+    if (changed) {
+        Read();
+        if (model_->choosing) streams_.Ask(addOns_.Active(), *model_->choosing);
+    }
+    if (std::shared_ptr<const Photon::StreamList> versions = streams_.Read(); versions != model_->versions) model_->versions = std::move(versions), changed = changed || model_->choosing;
     if (Photon::Listings listings = catalogues_.Read(); listings != model_->listings) model_->listings = std::move(listings), changed = true;
     if (Photon::Listings found = search_.Read(); found != model_->found) model_->found = std::move(found), changed = true;
     if (const bool searching = search_.Asking(); std::exchange(model_->searching, searching) != searching) changed = true;
@@ -1034,7 +1184,7 @@ void CatalogueScreen::DeliverAddOns() {
     }
     if (changed && model_->changed) model_->changed();
     // The next page once less than two windows of this one are left.
-    if (const Photon::Listing* const listing = model_->ListingShown(); listing != nullptr && model_->title.empty() && !listing->ended) {
+    if (const Photon::Listing* const listing = model_->ListingShown(); listing != nullptr && model_->title.empty() && !model_->choosing && !listing->ended) {
         const double width = PageWidth(*model_), card = std::round(CardWidth(GridStyle::Poster, width) / kPoster) + kCardGap;
         const std::size_t columns = ColumnsOf(GridStyle::Poster, width), rows = (listing->metas.size() + columns - 1) / columns;
         if (static_cast<double>(rows) * card - model_->ScrollOf(listing->id)->Offset() < 3.0 * model_->body.height) catalogues_.More(listing->id);
@@ -1139,9 +1289,9 @@ bool CatalogueScreen::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::Ke
     }
     if (model_->Searches()) return page_->OnKey(key, phase, modifiers);
     const Title* const title = model_->Shown();
-    if (phase == Runtime::KeyPhase::Up || (title == nullptr && model_->ListingShown() == nullptr)) return false;
+    if (phase == Runtime::KeyPhase::Up || (title == nullptr && model_->ListingShown() == nullptr && !model_->choosing)) return false;
     if (key == Runtime::Key::Escape || key == Runtime::Key::Backspace) return model_->Back(), true;
-    if (title == nullptr || (key != Runtime::Key::Return && key != Runtime::Key::Space)) return false;
+    if (title == nullptr || model_->choosing || (key != Runtime::Key::Return && key != Runtime::Key::Space)) return false;
     const Video video = title->videos.empty() ? Video() : title->videos[model_->NextOf(*title)];
     if (!video.path.empty()) return Play(*model_, video.path), true;
     if (!model_->offered(*title) || (title->kind == Title::Kind::Show && title->videos.empty())) return false;

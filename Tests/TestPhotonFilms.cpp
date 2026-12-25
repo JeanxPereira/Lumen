@@ -1,6 +1,7 @@
 // Films read ahead of their playing, and the add-ons asked for where a film is, against the server of TestAddon.
 #include "Photon/FilmAhead.h"
 #include "Photon/FindStreams.h"
+#include "Photon/Streams.h"
 
 extern "C" {
 #include <libavcodec/packet.h>
@@ -9,6 +10,7 @@ extern "C" {
 
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <memory>
@@ -191,6 +193,54 @@ TEST_CASE("films: why there is none") {
     std::stop_source stop;
     stop.request_stop();
     CHECK(FindStreams({At("/fault/stall")}, none, stop.get_token()).streams.empty());
+}
+
+TEST_CASE("films: every stream to choose from, as the add-ons answer") {
+    Addon good = At(""), slow = At("/fault/stall"), broken = At("/fault/server");
+    good.manifest.name = "Good", broken.manifest.name = "Broken";
+    const Wanted many {{"movie", "lumen:many", "lumen:many"}};
+    std::atomic<int> told = 0;
+    Streams streams([&] { ++told; });
+    CHECK_FALSE(streams.Read()->asking);
+    streams.Ask({slow, broken, good}, many);
+    CHECK(streams.Read()->asking);
+    // One that is silent holds back no other.
+    REQUIRE(Wait([&] { return !streams.Read()->groups.empty() && !streams.Read()->silent.empty(); }));
+    CHECK(streams.Read()->asking);
+    CHECK(told >= 1);
+    streams.Ask({broken, good, good}, many);
+    REQUIRE(Wait([&] { return streams.Read()->groups.size() == 2 && !streams.Read()->asking; }));
+    const std::shared_ptr<const StreamList> list = streams.Read();
+    CHECK(list->groups[0].addOn == "Good");
+    CHECK(list->groups[0].streams.size() == 5);
+    CHECK(list->torrents == 2);
+    CHECK(list->silent == std::vector<std::string> {"Broken"});
+    CHECK(list->why.empty());
+    // The same film again: the list stays while they answer. Another: it goes at once.
+    streams.Ask({slow, good}, many);
+    std::this_thread::sleep_for(200ms);
+    CHECK(streams.Read() == list);
+    streams.Ask({good}, {{"movie", "lumen:filler1", "lumen:filler1"}});
+    CHECK(streams.Read()->groups.empty());
+    REQUIRE(Wait([&] { return !streams.Read()->asking; }));
+    CHECK(streams.Read()->why == "None of your add-ons has it.");
+    Wanted within {{"movie", "lumen:within", "lumen:within:film"}};
+    within.film.within = true;
+    streams.Ask({good}, within);
+    REQUIRE(Wait([&] { return !streams.Read()->asking; }));
+    REQUIRE(streams.Read()->groups.size() == 1);
+    CHECK(streams.Read()->groups[0].addOn.empty());
+    // Let go while one is silent.
+    streams.Ask({slow}, many);
+}
+
+TEST_CASE("films: the stream that was chosen is the only one tried") {
+    const Addon good = At("");
+    Wanted chosen {{"movie", "lumen:clip", "lumen:clip"}};
+    chosen.streams = {FindStreams({good}, chosen, {}).streams.at(1)};
+    const FoundStreams found = FindStreams({good}, chosen, {});
+    REQUIRE(found.streams.size() == 1);
+    CHECK(found.streams[0].name == "hls");
 }
 
 TEST_SUITE_END();

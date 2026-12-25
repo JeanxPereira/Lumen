@@ -1,5 +1,6 @@
 // The protocol with no network (Photon/Protocol.h).
 #include "Photon/Protocol.h"
+#include "Photon/Version.h"
 
 #include <doctest/doctest.h>
 
@@ -177,6 +178,49 @@ TEST_CASE("addon catalogs: the addons listed, without those of another transport
     REQUIRE(ParseAddons(R"({"addons":[{"transportUrl":"https://a/manifest.json","manifest":{"id":"a","name":"A","resources":["stream"]}},{"transportUrl":"https://a/stremio/v1","manifest":{"id":"b","name":"B","resources":[]}}]})", &addons, &error));
     REQUIRE(addons.size() == 1);
     CHECK(addons[0].manifest.id == "a");
+}
+
+namespace {
+
+Version Told(std::string name, std::string description, std::string filename = {}) {
+    Stream stream;
+    stream.name = std::move(name), stream.description = std::move(description), stream.filename = std::move(filename);
+    return VersionOf(stream);
+}
+
+} // namespace
+
+TEST_CASE("version: what an add-on's words say of a stream") {
+    CHECK(Told("[RD+] Finder\n4k DV | HDR", "A.Film.2160p.REMUX-GROUP\n\U0001F464 89 \U0001F4BE 70.1 GB \u2699\uFE0F Tracker\nMulti Audio / \U0001F1EC\U0001F1E7 / \U0001F1E7\U0001F1F7") ==
+          Version {"4K", "HDR \u00B7 DV", "70.1 GB", "A.Film.2160p.REMUX-GROUP", "89 seeders \u00B7 Tracker \u00B7 Multi Audio / GB / BR", "[RD+] Finder \u00B7 4k DV | HDR"});
+    // The first size is the file's, a pack's comes after it; bold letters are letters.
+    CHECK(Told("\U0001D5D9\U0001D5DB\U0001D5D7", "\U0001F4E6 2,1GiB / 14 GB") == Version {"1080p", "", "2,1 GB", "2,1GiB / 14 GB", "", "FHD"});
+    // Without a description it is known by its file, then by its name, which is not said twice.
+    CHECK(Told("720p", "", "A.Film.720p.mkv") == Version {"720p", "", "", "A.Film.720p.mkv", "", ""});
+    CHECK(Told("CDN", "\U0001F4BE 700 MB") == Version {"", "", "700 MB", "CDN", "", ""});
+    CHECK(Told("", "").title == "Unnamed");
+    CHECK(Told("\xF0\x9F", "\xFF").title == "Unnamed");
+}
+
+TEST_CASE("version: the sharpness and the range, whoever says them") {
+    CHECK(Told("x", "A.Film.1080p.UHD.BluRay.HDR10+").quality == "1080p");
+    CHECK(Told("x", "A.Film.1080p.UHD.BluRay.HDR10+").range == "HDR10+");
+    CHECK(Told("x", "A Film UHD Dolby Vision").quality == "4K");
+    CHECK(Told("x", "A Film UHD Dolby Vision").range == "Dolby Vision");
+    CHECK(Told("720p", "from 2160p").quality == "720p");
+    CHECK(Told("x", "Vision of a Dolby").range.empty());
+}
+
+TEST_CASE("version: sizes") {
+    CHECK(Told("x", "at 5 MB/s, 25 Mbps").size.empty());
+    CHECK(Told("x", "2024 GBs").size.empty());
+    CHECK(Told("4 GB", "words").size == "4 GB");
+    CHECK(SizeText(70'100'000'000) == "70.1 GB");
+    CHECK(SizeText(943'718'400) == "944 MB");
+    CHECK(SizeText(1) == "1 KB");
+    Stream stream;
+    stream.description = "8 GB", stream.videoSize = 12'909'756'000;
+    CHECK(VersionOf(stream).size == "12.9 GB");
 }
 
 TEST_SUITE_END();

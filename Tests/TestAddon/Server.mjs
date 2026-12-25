@@ -39,6 +39,20 @@ const show = {
 // Its streams come with what is told of it; no catalogue lists it.
 const within = { id: 'lumen:within', type: 'movie', name: 'Within', videos: [{ id: 'lumen:within:film', title: 'Film', streams: [{ name: 'within', url: 'http://127.0.0.1/clip.mp4' }] }] };
 
+// A film with the lists real addons give: pictographs, flags, bold letters. No catalogue lists it either.
+const many = { id: 'lumen:many', type: 'movie', name: 'Many Versions', releaseInfo: '2024' };
+function versions(origin) {
+    const at = (name, title, hints = {}, path = 'clip.mp4') => ({ name, title, url: `${origin}/media/${path}`, behaviorHints: hints });
+    return [
+        at('[RD+] Finder\n4k DV | HDR', 'Many.Versions.2024.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.7.1.Atmos-GROUP\n\u{1F464} 89 \u{1F4BE} 70.1 GB \u2699\uFE0F Tracker\nMulti Audio / \u{1F1EC}\u{1F1E7} / \u{1F1E7}\u{1F1F7}', { filename: 'many-remux.mkv', bingeGroup: 'finder|4k|remux' }),
+        at('[RD+] Finder\n1080p', 'Many.Versions.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\n\u{1F464} 1 \u{1F4BE} 8.42 GB', { filename: 'clip.mp4', bingeGroup: 'finder|1080p' }),
+        at('\u{1D5D9}\u{1D5DB}\u{1D5D7} \u26A1', '\u{1F4C1} Many Versions (2024) 1080p BluRay x265 10bit\n\u{1F4E6} 2.1 GB / 14 GB', {}, 'gone.mp4'),
+        at('720p', '', { filename: 'Many.Versions.2024.720p.HDTV.x264.mkv', videoSize: 943718400 }),
+        at('CDN', ''),
+        { name: 'Finder\n1080p', title: 'Many.Versions.2024.1080p\n\u{1F464} 512', infoHash: '0123456789abcdef0123456789abcdef01234567' },
+    ];
+}
+
 // The answer to a request; undefined: 404.
 function answer(origin, resource, type, id, extra) {
     if (resource === 'catalog') {
@@ -48,12 +62,13 @@ function answer(origin, resource, type, id, extra) {
         const skip = Number(extra.get('skip') ?? 0);
         return { metas: films.filter((film) => !extra.has('genre') || film.genres.includes(extra.get('genre'))).slice(skip, skip + 100) };
     }
-    if (resource === 'meta') return { meta: [show, within, ...films].find((item) => item.id === id && item.type === type) ?? null };
+    if (resource === 'meta') return { meta: [show, within, many, ...films].find((item) => item.id === id && item.type === type) ?? null };
     if (resource === 'stream') {
         const clipOf = (name, path, hints = {}) => ({ name, title: path, url: `${origin}/media/${path}`, behaviorHints: { bingeGroup: `lumen-${name}`, ...hints } });
         const streams = [clipOf('360p', 'clip.mp4', { filename: 'clip.mp4', videoSize: 1234 }), clipOf('hls', 'hls/index.m3u8')];
         if (id === bunny.id) return { streams: [{ name: '1080p', description: 'Blender Foundation, CC BY 3.0', url: BUNNY, behaviorHints: { notWebReady: true, filename: 'bbb_sunflower_1080p_30fps_normal.mp4' } }, ...streams], cacheMaxAge: 3600 };
         if (id === clip.id) return { streams: [...streams, clipOf('guarded', 'guarded.mp4', { notWebReady: true, proxyHeaders: { request: { 'X-Lumen-Key': 'open', Referer: 'https://example.org/' } } })] };
+        if (id === many.id) return { streams: versions(origin) };
         return { streams: id.startsWith('lumen:show:') ? streams : [] };
     }
     if (resource === 'subtitles') return { subtitles: [{ id: 'en', lang: 'eng', url: `${origin}/media/clip.srt` }] };
