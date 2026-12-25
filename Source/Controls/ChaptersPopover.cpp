@@ -1,9 +1,9 @@
 #include "Controls/ChaptersPopover.h"
 
+#include "Controls/Look.h"
 #include "Controls/Ramp.h"
 
 #include <Glassier/Asset/Locations.h>
-#include <Glassier/Components/HierarchicalColors.h>
 
 #include <cmath>
 #include <cstdio>
@@ -16,7 +16,7 @@ using namespace Glassier;
 namespace C = Glassier::Components;
 
 // It points at the item's top middle, so it stands over the item.
-bool ChaptersPopover::Show(Platform::WindowHost& host, const Rect& button, const C::LabelMeasure& measure, Appearance appearance, std::function<void()> closed) {
+bool ChaptersPopover::Show(Platform::WindowHost& host, const Rect& button, const C::LabelMeasure& measure, std::function<void()> closed) {
     if (Open()) return true;
     chapters_.clear();
     for (const Chapter& chapter : media_->Chapters()) chapters_.push_back({chapter.title, chapter.start});
@@ -47,7 +47,7 @@ bool ChaptersPopover::Show(Platform::WindowHost& host, const Rect& button, const
     request.moving = [this] { return scroll_.Moving(Now()) || scroll_.HideIn(Now()).has_value(); };
     request.closed = std::move(closed);
     std::string failure;
-    if (popover_->Show(std::move(request), appearance, [](const std::function<void()>& run) { run(); }, &failure)) return true;
+    if (popover_->Show(std::move(request), kOverFilm, [](const std::function<void()>& run) { run(); }, &failure)) return true;
     std::fprintf(stderr, "Lumen: the chapters popover did not open: %s\n", failure.c_str());
     return false;
 }
@@ -62,18 +62,18 @@ Render::Layer* ChaptersPopover::Draw(Platform::WindowRenderer& to, const Rect& c
     scroll_.Step(now, 1.0 / scale);
     const Point origin{content.x, content.y};
     std::vector<C::ControlOverlay> parts = C::TvChaptersParts(chapters_, layout_, origin, Scroll(scale), -1, scheme, *measure_, scale);
-    // The row under the pointer, Lumen's own look in place of the library's square fill: the accent colour in a continuous rounded rectangle 4
-    // about the label (concentric with the thumbnail's corners of 8), its texts white.
+    // The row under the pointer, Lumen's own look in place of the library's square fill: the selection's in a continuous rounded rectangle 4
+    // about the label (concentric with the thumbnail's corners of 8), its texts the selection's.
     if (hovered_ >= 0) {
         constexpr double kAbout = 4.0, kCorner = 12.0;
         const Rect label = C::TvChapterLabelFrame(layout_, static_cast<std::size_t>(hovered_), origin, Scroll(scale));
         const Rect& in = layout_.list;
         for (C::ControlOverlay& part : parts)
-            if (!part.text.empty() && part.frame.y >= label.y && part.frame.y < label.y + label.height) part.color = {1.0f, 1.0f, 1.0f, part.color.a};
+            if (!part.text.empty() && part.frame.y >= label.y && part.frame.y < label.y + label.height) part.color = {kSelection.content.r, kSelection.content.g, kSelection.content.b, part.color.a};
         C::ControlOverlay fill;
         fill.frame = {label.x - kAbout, label.y - kAbout, label.width + 2.0 * kAbout, label.height + 2.0 * kAbout};
         fill.cornerRadius = kCorner, fill.continuous = true;
-        fill.color = C::AccentColor(scheme);
+        fill.color = kSelection.fill;
         fill.clip = Rect{origin.x + in.x - kAbout, origin.y + in.y, in.width + 2.0 * kAbout, in.height};
         parts.insert(parts.begin(), std::move(fill));
     }

@@ -27,7 +27,6 @@ struct Stage {
     Glassier::Platform::WindowRenderer& renderer;
     Glassier::Size body;
     double scale = 1.0;
-    Glassier::Appearance appearance = Glassier::Appearance::Light;
     double now = 0.0;
 };
 

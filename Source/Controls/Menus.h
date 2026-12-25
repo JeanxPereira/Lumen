@@ -1,7 +1,7 @@
 #pragma once
 
 // The player's menus: one the pointer asked for opens in windows of its own (Glassier's MenuHost), so it may leave the player's; any other,
-// and every one where there is no window, is drawn over the controls.
+// and every one where there is no window, is drawn over the controls. Their look is Lumen's (Look.h).
 #include <Glassier/Components/LabelMeasure.h>
 #include <Glassier/Components/MenuOverlay.h>
 #include <Glassier/Platform/MenuHost.h>
@@ -33,7 +33,7 @@ public:
     bool Pointer(Glassier::Runtime::PointerPhase phase, Glassier::Point at);
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase);
 
-    Glassier::Render::Layer& Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, Glassier::Appearance appearance, double now);
+    Glassier::Render::Layer& Update(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, double now);
     bool Moving() const { return asked_ || (over_ && over_->NeedsFrame()); }
 
 private:
@@ -43,7 +43,6 @@ private:
     std::unique_ptr<Glassier::Platform::MenuHost> windows_;
     std::optional<Glassier::Components::MenuRequest> asked_;
     Glassier::Platform::WindowHost* host_ = nullptr;
-    Glassier::Appearance appearance_ = Glassier::Appearance::Dark;
     bool inWindows_ = false;
 };
 

@@ -58,7 +58,7 @@ public:
 private:
     Player(std::shared_ptr<Media> media, const std::filesystem::path& film, std::filesystem::path assets);
     Style& Controls() { return *tvStyle_ ? static_cast<Style&>(tv_) : av_; }
-    bool Draw(Glassier::Platform::WindowRenderer& renderer, Glassier::Render::Layer& parent, Glassier::Size body, double scale, Glassier::Appearance appearance, std::string* error);
+    bool Draw(Glassier::Platform::WindowRenderer& renderer, Glassier::Render::Layer& parent, Glassier::Size body, double scale, std::string* error);
     bool Pointer(const Glassier::Platform::PointerEvent& event);
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers);
     void Release();

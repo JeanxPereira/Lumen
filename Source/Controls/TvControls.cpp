@@ -23,7 +23,6 @@ void TvControls::Button::Depress(bool down) {
 bool TvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, std::string* error) {
     if (!Prepare(stage.renderer, error)) return false;
     const double now = stage.now;
-    appearance_ = stage.appearance;
     chapters_.Follow();
     if (panel_ && layout_.auxiliary.width > 0.0) {
         if (*panel_ != Panel::Chapters) OpenItem(*panel_ == Panel::Tracks ? AudioItem : *panel_ == Panel::Subtitles ? SubtitlesItem : SpeedItem, false), panel_.reset();
@@ -179,7 +178,7 @@ void TvControls::OpenItem(Control item, bool pressed) {
 
 void TvControls::OpenChapters() {
     if (host_ == nullptr || !measure_ || layout_.chaptersItem.width <= 0.0) return;
-    chapters_.Show(*host_, ItemFrame(layout_.chaptersItem), *measure_, appearance_, [this] {
+    chapters_.Show(*host_, ItemFrame(layout_.chaptersItem), *measure_, [this] {
         if (host_ != nullptr) host_->RequestFrame();
     });
 }
