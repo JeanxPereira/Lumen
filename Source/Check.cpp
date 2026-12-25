@@ -4,7 +4,8 @@
 //   Else in its window, which leaves the focus where it is. --capture <png> writes its picture after a hundred frames (--after <n>), with <png>.popup.png
 //       of a menu or popover in a window of its own and <png>.settings.png of the settings window; --popups gives every menu its window;
 //       --timing prints the frames' times and the film's at the end.
-//   --address <url> plays what is there, as a film of an add-on's, in place of a file.
+//   --address <url> plays what is there, as a film of an add-on's, in place of a file; with --torrents <folder>, a magnet link too, from those
+//       who share it on this machine (x.pe=), kept in the folder.
 // Either: --style tv, --dark, --light, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds,
 //   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
@@ -12,9 +13,12 @@
 //   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
 //   --start stage|shelf|light: no film, the start screen (it writes that choice); --start library: the catalogue; --leave puts the film away for it.
 //   --drag <file> holds a file over the window, --drop <file> lets it go there.
+//   --add-ons-pane draws that pane in place of the player, for --dump.
 //   --add-on <address> asks an add-on who it is, as the Add-ons pane does (--settings Add-ons shows it); it is not kept.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
+#include "Photon/AddOnsPane.h"
+#include "Photon/Torrents.h"
 #include "Player.h"
 
 #include <Glassier/Material/Recipe/GlassRecipe.h>
@@ -22,6 +26,7 @@
 #include <Glassier/Runtime/Timing.h>
 #include <GlassierApp/App.h>
 #include <GlassierApp/Dump.h>
+#include <GlassierApp/ViewWindow.h>
 
 #include <algorithm>
 #include <chrono>
@@ -137,14 +142,24 @@ int main(int argc, char** argv) {
     if ((!film && !start && !address) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(address ? Lumen::Place{{}, {*address, {}}, "From an address"} : Lumen::Place{.file = *film}, assets, arguments.Has("--remember"), &error);
+    // Kept apart from the person's, and asked of this machine alone.
+    const auto torrents = [&arguments] {
+        if (const auto folder = arguments.Value("--torrents")) Lumen::Photon::KeepTorrentsIn({.folder = *folder, .listen = "127.0.0.1:0", .abroad = false}), Lumen::Photon::PlayTorrents(true);
+    };
+    torrents();
+    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(address ? Lumen::Place{{}, {*address, {}}, Lumen::Photon::IsMagnet(*address) ? "" : "From an address"} : Lumen::Place{.file = *film}, assets, arguments.Has("--remember"), &error);
     if (start == "library") player->Browse(true);
     else if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
+    torrents();   // the player read the person's own
     if (player->HasFilm()) PrepareFilm(arguments, player->Film()), PreparePlayer(arguments, *player);
     else if (arguments.Has("--context")) player->OpenMenu({420.0, 180.0}, false);
     if (arguments.Has("--leave")) player->Leave();
     if (const auto next = arguments.Value("--then")) player->Change(*next);
+    if (arguments.Has("--add-ons-pane")) {
+        constexpr Size kPane{520.0, 760.0};   // about what the settings window gives one
+        return App::DumpContent(arguments, assets, App::ViewContent(assets, Runtime::Element(Lumen::Photon::AddOnsPane{&player->AddOns()})), kPane, "LumenCheck");
+    }
     App::WindowContent content = player->Content();
     if (const auto file = arguments.Value("--drag")) content.drop(Platform::DropPhase::Enter, {}, {*file}, {});
     if (const auto file = arguments.Value("--drop")) std::fprintf(stderr, "drop: %s\n", content.drop(Platform::DropPhase::Drop, {}, {*file}, {}) ? "taken" : "refused");
