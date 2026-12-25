@@ -184,6 +184,7 @@ std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, Place film) 
     if (remote && made->place.film) made->AskSubtitles(addOns_->Active(), remembers_ ? SubtitlesFor(*made->place.film, library_.Films()) : std::nullopt);
     made->next = std::make_unique<UpNext>(*made->media, made->place, addOns_->Active(), assets_,
                                           UpNext::Actions{[this](const Following& next) { next.wanted ? Change(*next.wanted) : Change(next.file, true); }, [this] { GiveUp(); }, [this] { Redraw(); }});
+    made->skip = std::make_unique<SkipButton>(*made->media, made->place, assets_, [this] { Redraw(); });
     for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
     return made;
 }
@@ -381,7 +382,7 @@ App::WindowContent Player::Content() {
         Redraw();
     };
     content.overText = [this](Point point) { return !showing_ && browsing_ && catalogue_.OverText(point); };
-    content.moving = [this] { return (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving())); };
+    content.moving = [this] { return (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving())); };
     content.wake = [this] { return showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
     content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
@@ -447,7 +448,7 @@ bool Player::DrawFilm(const Stage& stage, std::vector<Render::Layer*>& order, st
         refusal = std::exchange(inbox_->refusal, std::nullopt);
     }
     if (refusal) showing_->next->Refused(std::move(*refusal));
-    if (!showing_->next->Update(stage, controls.CardInset(), order, error)) return false;
+    if (!showing_->skip->Update(stage, controls.Shown(), controls.CardInset(), order, error) || !showing_->next->Update(stage, controls.CardInset(), order, error)) return false;
     return note_.Update(stage, media, order, error);
 }
 
@@ -486,7 +487,7 @@ bool Player::Pointer(const Platform::PointerEvent& event) {
         return true;
     }
     if (showing_) {
-        if (!showing_->next->Pointer(phase, event.position)) Controls().Pointer(phase, event.position);
+        if (!showing_->next->Pointer(phase, event.position) && !showing_->skip->Pointer(phase, event.position)) Controls().Pointer(phase, event.position);
     }
     else if (browsing_) catalogue_.Pointer(phase, event);
     else start_.Pointer(phase, event);
@@ -524,7 +525,7 @@ bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifier
         if (down) Choose();
         return true;
     }
-    if (showing_ && showing_->next->Key(key, phase)) return true;
+    if (showing_ && (showing_->next->Key(key, phase) || showing_->skip->Key(key, phase))) return true;
     return showing_ ? Controls().Key(key, phase, modifiers) : browsing_ ? catalogue_.Key(key, phase, modifiers) : start_.Key(key, phase);
 }
 

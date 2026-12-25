@@ -60,6 +60,9 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 - After an episode comes the next: a card over the credits offers it (from the chapter that names them, else for the last half minute), Return
   plays it, Escape puts it away, and it begins by itself when the film ends, unless the settings say not to. It is the next file of the show
   in its folder or its next season's, or what an add-on tells follows; it keeps the speed and the window.
+- Skip Intro, over an episode's opening (Return presses it): from the chapters that name it, or a recap, else from the sound the episode has in
+  common with the others of its season in its folder. The beginnings of the files are read behind everything else, and what they sound like is
+  kept in `%LOCALAPPDATA%\Glassier\Lumen\Sounds`. An add-on's episodes have it by their chapters alone.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and

@@ -52,6 +52,8 @@ public:
     virtual std::optional<double> Wake() const = 0;
     // What the subtitles keep free at the bottom.
     virtual double CaptionInset() const { return 0.0; }
+    // Whether the controls are there now.
+    virtual bool Shown() const = 0;
     // What a card at the bottom's trailing end keeps free under it, for the bars.
     virtual double CardInset() const { return 72.0; }
 

@@ -26,4 +26,6 @@ void Rest(double seconds) {
     WaitForSingleObject(timer, INFINITE);
 }
 
+void KeepBehind() { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); }
+
 } // namespace Lumen

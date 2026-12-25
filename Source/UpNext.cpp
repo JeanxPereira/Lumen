@@ -1,10 +1,8 @@
 #include "UpNext.h"
 
-#include "Controls/Look.h"
 #include "Library.h"
 #include "Photon/Kept.h"
 
-#include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/Primitives.h>
 #include <Glassier/UI.h>
 
@@ -41,7 +39,9 @@ struct UpNext::Model {
 namespace {
 
 constexpr double kWidth = 372.0, kHeight = 140.0, kEdge = 16.0, kInside = 12.0, kPictureWidth = 144.0, kPictureHeight = 81.0;
-constexpr Color kWhite{1.0f, 1.0f, 1.0f, 1.0f}, kBlack{0.0f, 0.0f, 0.0f, 1.0f};
+constexpr Color kWhite{1.0f, 1.0f, 1.0f, 1.0f};
+
+double WidthIn(Size body) { return std::min(kWidth, body.width - 2.0 * kEdge); }
 
 Color White(float opacity) { return {1.0f, 1.0f, 1.0f, opacity}; }
 
@@ -57,26 +57,10 @@ Element Rounded(const Color& color, double radius) {
     return C::Shape(C::ShapeKind::RoundedRectangle, std::move(look));
 }
 
-struct Button {
-    std::string title;
-    bool main = false;
-    double width = 0.0;
-    std::function<void()> action;
-    State<bool> pressed = false, pointed = false;
-    Element body() const {
-        const float light = main ? (*pressed ? 0.75f : 1.0f) : *pressed ? 0.3f : *pointed ? 0.22f : 0.14f;
-        return C::TextLine(Words(title, 13.0, main ? kBlack : kWhite, true))
-            .Frame(width, 28.0)
-            .Background(C::Shape(C::ShapeKind::Capsule, White(light)))
-            .Overlay(C::TapArea(action, [pressed = pressed](bool down) { pressed.Set(down); }, [pointed = pointed](bool in) { pointed.Set(in); }));
-    }
-    bool operator==(const Button& other) const { return title == other.title && main == other.main && width == other.width; }
-};
-
 } // namespace
 
 UpNext::UpNext(Media& media, const Place& place, std::vector<Photon::Addon> addOns, std::filesystem::path assets, Actions actions)
-    : media_(media), assets_(std::move(assets)), actions_(std::move(actions)), board_(std::make_shared<Board>()), model_(std::make_shared<Model>()), from_(OfferedFrom(media.Chapters(), media.Duration())),
+    : media_(media), actions_(std::move(actions)), board_(std::make_shared<Board>()), model_(std::make_shared<Model>()), from_(OfferedFrom(media.Chapters(), media.Duration())),
       begins_(!StandsIn(place, media.Duration())) {
     board_->redraw = actions_.redraw;
     model_->play = [this] { Play(); }, model_->putAway = [this] { PutAway(); };
@@ -101,18 +85,15 @@ UpNext::UpNext(Media& media, const Place& place, std::vector<Photon::Addon> addO
             return VStack({Leading, kInside},
                           HStack({.alignment = Top, .spacing = kInside}, std::move(picture).Frame(kPictureWidth, kPictureHeight),
                                  VStack({Leading, 3.0}, std::move(lines)).Frame(words, kPictureHeight, {Leading, Top})),
-                          HStack({.spacing = kInside}, Element(Button{model->opening ? "Opening\xE2\x80\xA6" : model->refused ? "Try Again" : "Play Now", true, button, model->play}),
-                                 Element(Button{model->opening ? "Cancel" : "Not Now", false, button, model->putAway})))
+                          HStack({.spacing = kInside}, CardButton(model->opening ? "Opening\xE2\x80\xA6" : model->refused ? "Try Again" : "Play Now", true, button, model->play),
+                                 CardButton(model->opening ? "Cancel" : "Not Now", false, button, model->putAway)))
                 .Padding(kInside)
                 .Frame(model->width, kHeight, {Leading, Top})
                 .Background(Rounded({0.0f, 0.0f, 0.0f, 0.78f}, 18.0));
         }
         bool operator==(const View& other) const { return model == other.model; }
     };
-    view_ = std::make_unique<C::HostingView>(View{model_}, [this](Size body) {
-        const double width = std::min(kWidth, body.width - 2.0 * kEdge);
-        return Rect{body.width - width - kEdge, std::max(body.height - bottom_ - kHeight, 0.0), width, kHeight};
-    });
+    card_ = std::make_unique<FilmCard>(std::move(assets), View{model_}, [](Size body) { return Size{WidthIn(body), kHeight}; });
     if (!from_) return;
     std::thread([board = board_, place, addOns = std::move(addOns), stop = board_->stop.get_token()] {
         std::optional<Following> found = FindFollowing(place, addOns, stop);
@@ -161,7 +142,7 @@ void UpNext::Refused(std::string why) {
 void UpNext::Tell(const Stage& stage) {
     const std::optional<Following> next = Next();
     Model now = *model_;
-    now.episode = next->episode, now.title = next->title, now.width = std::min(kWidth, stage.body.width - 2.0 * kEdge);
+    now.episode = next->episode, now.title = next->title, now.width = WidthIn(stage.body);
     if (!now.refused) {
         now.note.clear();
         const double left = (media_.Duration() - media_.Position()) / std::max(media_.Rate(), 0.1);
@@ -190,41 +171,8 @@ bool UpNext::Update(const Stage& stage, double bottom, std::vector<Render::Layer
     if (away_ && from_ && media_.Position() < *from_) away_ = false;
     const bool offered = Offered();
     if (offered && !model_->opening && !model_->refused && media_.Ended() && !media_.Paused() && begins_ && PlaysOn()) Play();
-    shown_.To(offered ? 1.0 : 0.0, stage.now);
-    const double opacity = shown_.Value(stage.now);
-    if (!offered && opacity <= 0.0) {
-        Release();
-        return true;
-    }
     if (offered) Tell(stage);
-    const auto font = Asset::SystemFont(assets_);
-    if (!measure_) measure_ = C::MakeSystemLabelMeasure(font, error, assets_);
-    if (!measure_ || (!made_ && !view_->PrepareLayers(stage.renderer.Context(), font, assets_, error))) return false;
-    made_ = true, bottom_ = bottom;
-    view_->Layout(stage.body, {kOverFilm, true, stage.scale, measure_});
-    view_->UpdateLayers(stage.renderer.Layers(), stage.body, stage.scale, stage.now);
-    view_->Root().SetOpacity(static_cast<float>(opacity));
-    order.push_back(&view_->Root());
-    return true;
-}
-
-void UpNext::Release() {
-    if (made_) view_->ReleaseLayers();
-    made_ = false;
-}
-
-bool UpNext::Moving() const { return shown_.Moving(Now()) || (made_ && (view_->NeedsFrame() || !Offered())); }
-
-bool UpNext::Pointer(Runtime::PointerPhase phase, Point at) {
-    using Phase = Runtime::PointerPhase;
-    if (!made_ || !Offered()) return std::exchange(taken_, false);
-    const Point from = view_->Origin();
-    const bool over = at.x >= from.x && at.x < from.x + model_->width && at.y >= from.y && at.y < from.y + kHeight;
-    if (phase == Phase::Down) taken_ = over;
-    const bool its = taken_ && (phase == Phase::Down || phase == Phase::Drag || phase == Phase::Up || phase == Phase::Cancel);
-    if (phase == Phase::Up || phase == Phase::Cancel) taken_ = false;
-    view_->OnPointer(phase, at);
-    return its;
+    return card_->Update(stage, offered, bottom, order, error);
 }
 
 bool UpNext::Key(Runtime::Key key, Runtime::KeyPhase phase) {
