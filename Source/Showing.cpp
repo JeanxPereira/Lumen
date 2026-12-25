@@ -39,7 +39,7 @@ Size Showing::Body() const {
 }
 
 Seen Showing::Now() const {
-    return {PathText(file), NameOf(*media, file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles()};
+    return {PathText(file), NameOf(*media, file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false};
 }
 
 void Showing::TakeUp(const Seen& seen) {

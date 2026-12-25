@@ -19,8 +19,15 @@ struct Seen {
     double position = 0.0, duration = 0.0;   // seconds
     std::size_t sound = 0;                   // the track heard
     std::optional<std::size_t> subtitles;    // the track shown, none: off
+    bool played = false;                     // it was once seen to its end
     bool operator==(const Seen&) const = default;
 };
+
+enum class Watched { No, Partly, Yes };
+// Apple's rule (VideosUI, VUIPlaybackUtilities): nothing in its first 15 s, over from a point that depends on its length.
+Watched WatchedOf(const Seen& film);
+// From where a film so long is over, in seconds; 0 when its length is not known.
+double OverFrom(double duration);
 
 // Where a film is taken up again: 0 when it was hardly begun or as good as over.
 double ResumeAt(const Seen& film);
@@ -29,7 +36,7 @@ double PartPlayed(const Seen& film);
 // What is left of a film that would be taken up again ("1 h 12 min left"), else how long it is ("1 h 52 min"); empty when that is not known.
 std::string TimeText(const Seen& film);
 
-// A film put first, in place of what was known of the same path; the oldest past `most` go.
+// A film put first, in place of what was known of the same path (once played, it stays so); the oldest past `most` go.
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most);
 
 Glassier::Asset::Value ToValue(const std::vector<Seen>& films);

@@ -18,8 +18,7 @@ namespace {
 constexpr const char* kDomain = "Lumen";
 constexpr const char* kFilms = "Films";
 constexpr std::size_t kMost = 50;
-constexpr double kHardlyBegun = 10.0;                      // seconds
-constexpr double kCreditsPart = 0.05, kCredits = 180.0;    // the end of a film: a part of it, no longer than this
+constexpr double kHardlyBegun = 15.0;   // seconds
 
 Value Text(const std::string& text) {
     Value value;
@@ -58,11 +57,21 @@ std::optional<std::size_t> WholeOf(const Value& entry, const char* key) {
 
 } // namespace
 
-double ResumeAt(const Seen& film) {
-    if (film.position < kHardlyBegun) return 0.0;
-    if (film.duration > 0.0 && film.duration - film.position <= std::min(film.duration * kCreditsPart, kCredits)) return 0.0;
-    return film.position;
+double OverFrom(double duration) {
+    if (duration <= 0.0) return 0.0;
+    if (duration < 10.0) return duration;
+    // How long before its end, up to each length.
+    const double credits = duration < 900.0 ? 10.0 : duration < 1800.0 ? 180.0 : duration < 3900.0 ? 240.0 : duration < 6000.0 ? 480.0 : 660.0;
+    return duration - credits;
 }
+
+Watched WatchedOf(const Seen& film) {
+    if (film.position < kHardlyBegun) return film.played ? Watched::Yes : Watched::No;
+    return film.duration <= 0.0 || film.position < OverFrom(film.duration) ? Watched::Partly : Watched::Yes;
+}
+
+double ResumeAt(const Seen& film) { return WatchedOf(film) == Watched::Partly ? film.position : 0.0; }
+
 
 double PartPlayed(const Seen& film) { return film.duration > 0.0 ? std::clamp(ResumeAt(film) / film.duration, 0.0, 1.0) : 0.0; }
 
@@ -76,7 +85,12 @@ std::string TimeText(const Seen& film) {
 }
 
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most) {
-    std::erase_if(films, [&](const Seen& other) { return other.path == film.path; });
+    film.played = film.played || WatchedOf(film) == Watched::Yes;
+    std::erase_if(films, [&](const Seen& other) {
+        if (other.path != film.path) return false;
+        film.played = film.played || other.played;
+        return true;
+    });
     films.insert(films.begin(), std::move(film));
     if (films.size() > most) films.resize(most);
 }
@@ -89,6 +103,7 @@ Value ToValue(const std::vector<Seen>& films) {
         entry.kind = Value::Kind::Dictionary;
         entry.entries = {{"Path", Text(film.path)}, {"Title", Text(film.title)}, {"Position", Real(film.position)}, {"Duration", Real(film.duration)}, {"Sound", Whole(film.sound)}};
         if (film.subtitles) entry.entries.emplace("Subtitles", Whole(*film.subtitles));
+        if (film.played) entry.entries.emplace("Played", Whole(1));
         list.items.push_back(std::move(entry));
     }
     return list;
@@ -104,6 +119,7 @@ std::vector<Seen> FromValue(const Value& value) {
         film.title = TextOf(entry, "Title");
         film.position = RealOf(entry, "Position"), film.duration = RealOf(entry, "Duration");
         film.sound = WholeOf(entry, "Sound").value_or(0), film.subtitles = WholeOf(entry, "Subtitles");
+        film.played = WholeOf(entry, "Played").value_or(0) != 0;
         films.push_back(std::move(film));
     }
     return films;
