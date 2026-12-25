@@ -92,6 +92,8 @@ target_link_libraries(Lumen PRIVATE LumenPlayer)
 glassier_target_warnings(Lumen)
 glassier_program(Lumen)
 if(WIN32)
+    enable_language(RC)
+    target_sources(Lumen PRIVATE Icon/Lumen.rc)
     # A program without a console keeps the portable main.
     target_link_options(Lumen PRIVATE -Wl,/ENTRY:mainCRTStartup)
 endif()
