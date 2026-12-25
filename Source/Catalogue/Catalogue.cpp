@@ -17,11 +17,6 @@ namespace {
 // The specials come after every season.
 int Place(int season) { return season == 0 ? INT_MAX : season; }
 
-std::string Utf8(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
-    return {text.begin(), text.end()};
-}
-
 bool Extra(const std::filesystem::path& file) {
     const std::string key = TitleKey(Utf8(file.stem()));
     return key.ends_with("sample") || key.ends_with("trailer");

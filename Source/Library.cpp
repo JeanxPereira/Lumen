@@ -132,6 +132,11 @@ std::string PathText(const std::filesystem::path& file) {
     return {text.begin(), text.end()};
 }
 
+std::string Utf8(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
 std::filesystem::path PathOf(const std::string& text) { return std::u8string(text.begin(), text.end()); }
 
 std::vector<Seen> Library::Films() const {

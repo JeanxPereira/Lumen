@@ -40,7 +40,7 @@ struct CatalogueModel {
     double top = 0.0;          // the title bar's height
     double scale = 1.0;
     std::map<std::string, std::shared_ptr<Components::ScrollModel>> scrolls;   // a page's place, kept while others are shown
-    std::map<std::string, double> durations;                                   // read with the pictures
+    std::map<std::string, std::shared_ptr<const Still>> known;                 // what each file is made of, read with its pictures (these let go)
     CatalogueScreen::Actions actions;
     std::function<void()> changed, sidebarChanged;
 
@@ -48,7 +48,7 @@ struct CatalogueModel {
     using Told = std::function<void(std::shared_ptr<const Still>)>;
     Stills* stills = nullptr;
     struct Waiting {
-        std::string key, path;
+        std::string key, path;   // the film's, empty for a picture's own file
         Told told;
     };
     std::vector<Waiting> waiting;
@@ -71,23 +71,35 @@ struct CatalogueModel {
         const auto shown = std::ranges::find(*titles, title, &Title::id);
         return shown != titles->end() ? &*shown : nullptr;
     }
+    const Still* KnownOf(const std::string& path) const {
+        const auto read = known.find(path);
+        return read != known.end() ? read->second.get() : nullptr;
+    }
     double DurationOf(const std::string& path) const {
         if (const Seen* const seen = SeenOf(path); seen != nullptr && seen->duration > 0.0) return seen->duration;
-        const auto known = durations.find(path);
-        return known != durations.end() ? known->second : 0.0;
+        const Still* const read = KnownOf(path);
+        return read != nullptr ? read->duration : 0.0;
     }
     std::shared_ptr<Components::ScrollModel> ScrollOf(const std::string& page) {
         std::shared_ptr<Components::ScrollModel>& scroll = scrolls[page];
         if (!scroll) scroll = std::make_shared<Components::ScrollModel>();
         return scroll;
     }
-    std::shared_ptr<const Still> Look(const std::string& path, int width, Told told) {
+    // A picture kept beside the films, covering its place or, with `fit`, whole within it.
+    std::shared_ptr<const Still> LookAt(const std::string& file, int width, int height, bool fit, Told told) {
+        StillRequest request{std::to_string(width) + "x" + std::to_string(height) + (fit ? " within " : " ") + file, PathOf(file), 0.0, width, height, false, 0.0, fit};
+        return Ask(std::move(request), {}, std::move(told));
+    }
+    // A film's own, where it was left.
+    std::shared_ptr<const Still> Look(const std::string& path, int width, int height, Told told) {
         constexpr double kUnplayed = 0.1;   // a film not begun shows this part of it: its first pictures are often black
         const Seen* const seen = SeenOf(path);
         const double at = seen != nullptr ? ResumeAt(*seen) : 0.0;
-        StillRequest request{std::to_string(width) + " " + std::to_string(at) + " " + path, PathOf(path), at, width, width * 9 / 16, false, at > 0.0 ? 0.0 : kUnplayed};
+        return Ask({std::to_string(width) + "x" + std::to_string(height) + " " + std::to_string(at) + " " + path, PathOf(path), at, width, height, false, at > 0.0 ? 0.0 : kUnplayed}, path, std::move(told));
+    }
+    std::shared_ptr<const Still> Ask(StillRequest request, const std::string& film, Told told) {
         if (std::shared_ptr<const Still> found = stills->Find(request.key)) return found;
-        waiting.push_back({request.key, path, std::move(told)});
+        waiting.push_back({request.key, film, std::move(told)});
         stills->Ask(std::move(request), true);
         return nullptr;
     }
@@ -107,9 +119,9 @@ using Runtime::State;
 using namespace Glassier::UI;
 using Model = std::shared_ptr<CatalogueModel>;
 
-constexpr double kRatio = 16.0 / 9.0, kSidebar = 220.0, kRadius = 12.0;
+constexpr double kRatio = 16.0 / 9.0, kPoster = 2.0 / 3.0, kSidebar = 220.0, kRadius = 12.0;
 constexpr int kSmallStill = 480, kLargeStill = 1920;
-constexpr std::size_t kStillsKept = 120;   // each small one is 2 MB
+constexpr std::size_t kStillsKept = 80;   // each small one is 2 MB
 constexpr std::size_t kShelfMost = 20;
 constexpr Color kWhite{1.0f, 1.0f, 1.0f, 1.0f}, kBlack{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr Color kPlaceholder{27.0f / 255.0f, 22.0f / 255.0f, 26.0f / 255.0f, 1.0f};
@@ -143,6 +155,26 @@ double PageWidth(const CatalogueModel& model) { return std::max(1.0, model.body.
 
 std::string LengthText(double seconds) { return TimeText({{}, {}, 0.0, seconds, 0, std::nullopt, false}); }
 
+using Stop = std::pair<double, double>;
+double Along(std::span<const Stop> stops, double t) {
+    if (t <= stops.front().first) return stops.front().second;
+    for (std::size_t i = 1; i < stops.size(); ++i)
+        if (t < stops[i].first) return std::lerp(stops[i - 1].second, stops[i].second, (t - stops[i - 1].first) / (stops[i].first - stops[i - 1].first));
+    return stops.back().second;
+}
+
+// The black over the lower part of a poster that words stand on.
+std::shared_ptr<const Image> PosterShade() {
+    static const std::shared_ptr<const Image> made = [] {
+        constexpr int kHeight = 256;
+        constexpr std::array<Stop, 5> kDown{{{0.0, 0.0}, {0.5, 0.0}, {0.64, 0.35}, {0.8, 0.58}, {1.0, 0.7}}};
+        Image shade = Image::Make(1, kHeight);
+        for (int j = 0; j < kHeight; ++j) shade.rgba[static_cast<std::size_t>(j) * 4 + 3] = static_cast<float>(Along(kDown, (j + 0.5) / kHeight));
+        return std::make_shared<const Image>(std::move(shade));
+    }();
+    return made;
+}
+
 // The row that says how much was played: a symbol, the bar while it is partly played, and what is left.
 Element StatusRow(const CatalogueModel& model, const std::string& path) {
     constexpr double kBar = 26.0, kThick = 4.0;
@@ -158,7 +190,8 @@ Element StatusRow(const CatalogueModel& model, const std::string& path) {
     return HStack({.spacing = 6.0}, std::move(row));
 }
 
-// A card: a film's picture, and lines under it. The pointer on it draws Lumen's white edge.
+// A card: a film's picture, and lines under it; or a poster, which says its name itself (a film without one has it over its picture). The
+// pointer on it draws Lumen's white edge.
 struct Card {
     Model model;
     std::string id, path;          // of the title or the video, and of the file its picture is from
@@ -168,13 +201,29 @@ struct Card {
     std::function<void()> action;
     std::function<void(bool)> hovered;
     std::optional<Seen> seen;      // as it was described, to tell when it is another
+    std::string art = {};          // a picture's file in place of the film's own
+    bool tall = false;             // a poster
     State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
     State<bool> pointed = false;
     Element body() const {
         std::shared_ptr<const Still> now = *still;
-        if (!now) now = model->Look(path, kSmallStill, [still = still](std::shared_ptr<const Still> come) { still.Set(std::move(come)); });
-        const double height = std::round(width / kRatio);
-        Element picture = now && now->picture ? Shown(now->picture, "still " + path + std::to_string(seen ? seen->position : 0.0), kRadius) : Rounded(kPlaceholder, kRadius);
+        const double height = std::round(tall ? width / kPoster : width / kRatio);
+        if (!now) {
+            // A poster in steps of its size on the screen, so that a small one is not a large one reduced.
+            constexpr double kStep = 60.0;
+            const int across = tall ? static_cast<int>(std::ceil(width * model->scale / kStep) * kStep) : kSmallStill, down = tall ? across * 3 / 2 : across * 9 / 16;
+            const auto told = [still = still](std::shared_ptr<const Still> come) { still.Set(std::move(come)); };
+            now = art.empty() ? model->Look(path, across, down, told) : model->LookAt(art, across, down, false, told);
+        }
+        const std::string key = (tall ? "poster " : "still ") + (art.empty() ? path + std::to_string(seen ? seen->position : 0.0) : art);
+        Element picture = now && now->picture ? Shown(now->picture, key, kRadius) : Rounded(kPlaceholder, kRadius);
+        if (tall && art.empty()) {
+            C::ControlOverlay shade;
+            shade.picture = PosterShade(), shade.pictureKey = "poster shade", shade.cornerRadius = kRadius, shade.continuous = true;
+            picture = std::move(picture)
+                          .Overlay(C::Picture(std::move(shade)))
+                          .Overlay(C::TextBlock(Words(name, 13.0, kWhite, Weight::Bold), {.limit = 3, .widest = width - 24.0}).Padding(12.0), {Leading, Bottom});
+        }
         if (now && !now->picture) picture = std::move(picture).Overlay(C::SymbolImage("film", 30.0, Symbol::MediumLightScalars, White(0.35f)));
         std::vector<Element> lines{std::move(picture)
                                        .Overlay(Rounded(White(0.1f), kRadius, 0.5))
@@ -184,6 +233,7 @@ struct Card {
                                            if (*pointed != in) Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.15), [&] { pointed.Set(in); });
                                        }))
                                        .Frame(width, height)};
+        if (tall) return std::move(lines.front());
         const auto line = [&](Element text, double top) { lines.push_back(std::move(text).Padding(Runtime::EdgeInsets{top, 0.0, 0.0, 0.0})); };
         if (!over.empty()) line(Line(over, 11.0, White(kFaded)), 8.0);
         line(Line(name, 15.0, kWhite), over.empty() ? 8.0 : 2.0);
@@ -192,7 +242,7 @@ struct Card {
         return VStack({Leading, 0.0}, std::move(lines)).Frame(width, std::nullopt, {Leading, Top});
     }
     bool operator==(const Card& other) const {
-        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen;
+        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall;
     }
 };
 
@@ -217,9 +267,17 @@ std::optional<Seen> SeenCopy(const CatalogueModel& model, const std::string& pat
     return seen != nullptr ? std::optional<Seen>(*seen) : std::nullopt;
 }
 
-Card TitleCard(const Model& model, const Title& title, double width) {
+// Titles stand as posters where at least half of them have one.
+bool Tall(const CatalogueModel& model, Title::Kind kind) {
+    std::size_t all = 0, with = 0;
+    for (const Title& title : *model.titles)
+        if (title.kind == kind) ++all, with += title.poster.empty() ? 0 : 1;
+    return with > 0 && with * 2 >= all;
+}
+
+Card TitleCard(const Model& model, const Title& title, double width, bool tall) {
     const std::string& path = title.videos[model->NextOf(title)].path;
-    return Card{model, title.id, path, {}, title.name, AboutTitle(title), false, width, [model = model.get(), id = title.id] { model->Go(model->section, id); }, {}, SeenCopy(*model, path)};
+    return Card{model, title.id, path, {}, title.name, AboutTitle(title), false, width, [model = model.get(), id = title.id] { model->Go(model->section, id); }, {}, SeenCopy(*model, path), tall ? title.poster : title.backdrop, tall};
 }
 
 // A shelf: its header, its cards in one row, and the arrows that turn it while the pointer is on it.
@@ -297,7 +355,7 @@ struct Shelf {
                             .Frame(model->body.width, std::nullopt, {Leading, Top})
                             .Clipped()
                             .Background(C::TapArea({}, {}, Tells(4)));
-        const double middle = std::round(card / kRatio) * 0.5 - 26.0, side = (kPageMargin - 28.0) * 0.5;
+        const double middle = std::round(card / (cards.front().tall ? kPoster : kRatio)) * 0.5 - 26.0, side = (kPageMargin - 28.0) * 0.5;
         const bool over = *pointed != 0;
         shelf = std::move(shelf)
                     .Overlay(Arrow(false, card, over && at > 0.0).Padding(Runtime::EdgeInsets{middle, kSidebar + side, 0.0, 0.0}), {Leading, Top})
@@ -342,23 +400,16 @@ Element RoundButton(const char* symbol, std::function<void()> action) {
 std::shared_ptr<const Image> BannerShade() {
     static const std::shared_ptr<const Image> made = [] {
         constexpr int kWidth = 320, kHeight = 180;
-        using Stop = std::pair<double, double>;
         constexpr std::array<Stop, 8> kUp{{{0.0, 0.0}, {0.64, 0.0}, {0.71, 0.03}, {0.78, 0.135}, {0.84, 0.27}, {0.91, 0.405}, {0.95, 0.54}, {1.0, 0.675}}};
         constexpr std::array<Stop, 9> kRound{{{0.0, 0.0}, {0.19, 0.04}, {0.36, 0.15}, {0.51, 0.30}, {0.53, 0.33}, {0.65, 0.49}, {0.77, 0.67}, {0.89, 0.85}, {1.0, 1.0}}};
-        const auto along = [](std::span<const Stop> stops, double t) {
-            if (t <= stops.front().first) return stops.front().second;
-            for (std::size_t i = 1; i < stops.size(); ++i)
-                if (t < stops[i].first) return std::lerp(stops[i - 1].second, stops[i].second, (t - stops[i - 1].first) / (stops[i].first - stops[i - 1].first));
-            return stops.back().second;
-        };
         Image shade = Image::Make(kWidth, kHeight);
         for (int j = 0; j < kHeight; ++j)
             for (int i = 0; i < kWidth; ++i) {
                 const double x = (i + 0.5) / kWidth, y = (j + 0.5) / kHeight;
                 constexpr double kX = 0.41, kY = -0.1;
                 const double side = 0.14 * (1.0 - std::clamp((x * kX + (y - 0.6) * kY) / (kX * kX + kY * kY), 0.0, 1.0));
-                const double round = along(kRound, std::hypot((x - 0.667) / 1.06, y / 1.884));
-                shade.rgba[static_cast<std::size_t>(j * kWidth + i) * 4 + 3] = static_cast<float>(1.0 - (1.0 - side) * (1.0 - along(kUp, y)) * (1.0 - round));
+                const double round = Along(kRound, std::hypot((x - 0.667) / 1.06, y / 1.884));
+                shade.rgba[static_cast<std::size_t>(j * kWidth + i) * 4 + 3] = static_cast<float>(1.0 - (1.0 - side) * (1.0 - Along(kUp, y)) * (1.0 - round));
             }
         return std::make_shared<const Image>(std::move(shade));
     }();
@@ -367,16 +418,74 @@ std::shared_ptr<const Image> BannerShade() {
 
 struct BannerPicture {
     Model model;
-    std::string path;
+    std::string path, art;   // the film's, and a picture's file in place of its own
     State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
     Element body() const {
         std::shared_ptr<const Still> now = *still;
-        if (!now) now = model->Look(path, kLargeStill, [still = still](std::shared_ptr<const Still> come) { Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.2), [&] { still.Set(std::move(come)); }); });
+        if (!now) {
+            const auto told = [still = still](std::shared_ptr<const Still> come) { Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.2), [&] { still.Set(std::move(come)); }); };
+            now = art.empty() ? model->Look(path, kLargeStill, kLargeStill * 9 / 16, told) : model->LookAt(art, kLargeStill, kLargeStill * 9 / 16, false, told);
+        }
         if (!now || !now->picture) return C::Shape(C::ShapeKind::Rectangle, kPlaceholder);
-        return Shown(now->picture, "banner " + path);
+        return Shown(now->picture, "banner " + (art.empty() ? path : art));
     }
-    bool operator==(const BannerPicture& other) const { return path == other.path; }
+    bool operator==(const BannerPicture& other) const { return path == other.path && art == other.art; }
 };
+
+// A title's name, by its logo when there is one.
+struct TitleName {
+    Model model;
+    std::string name, logo;
+    State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
+    Element body() const {
+        constexpr double kWidth = 255.0, kHeight = 50.0;
+        std::shared_ptr<const Still> now = *still;
+        if (!now && !logo.empty()) now = model->LookAt(logo, static_cast<int>(kWidth) * 2, static_cast<int>(kHeight) * 2, true, [still = still](std::shared_ptr<const Still> come) { still.Set(std::move(come)); });
+        if (!now || !now->picture) return C::TextBlock(Words(name, 22.0, kWhite, Weight::Bold), {.limit = 2, .widest = 280.0});
+        return Shown(now->picture, "logo " + logo).Frame(now->picture->width * 0.5, now->picture->height * 0.5);
+    }
+    bool operator==(const TitleName& other) const { return name == other.name && logo == other.logo; }
+};
+
+std::string Joined(const std::vector<std::string>& words, const char* between, std::size_t most = static_cast<std::size_t>(-1)) {
+    std::string all;
+    for (std::size_t i = 0; i < words.size() && i < most; ++i) all += (i == 0 ? "" : between) + words[i];
+    return all;
+}
+
+// What is told of a title, in the three columns of the TV app's footer: the story, who made it, and the file.
+Element Information(const Model& model, const Title& title, const Video& video) {
+    constexpr std::size_t kCast = 12;
+    const double wide = std::floor((PageWidth(*model) - 2.0 * kPageMargin - 2.0 * kCardGap) / 3.0);
+    std::vector<Element> columns;
+    using Row = std::pair<std::string, std::string>;
+    const auto column = [&](const char* heading, const std::vector<Row>& rows) {
+        std::vector<Element> lines{Line(heading, 15.0, kWhite, Weight::Bold)};
+        for (const auto& [label, words] : rows) {
+            if (words.empty()) continue;
+            std::vector<Element> row;
+            if (!label.empty()) row.push_back(Line(label, 11.0, White(kSecondary)));
+            for (std::size_t from = 0; from < words.size();) {   // a paragraph for each line
+                const std::size_t to = std::min(words.find('\n', from), words.size());
+                row.push_back(C::TextBlock(Words(words.substr(from, to - from), 13.0, White(kFaded)), {.widest = wide}));
+                from = to + 1;
+            }
+            lines.push_back(VStack({Leading, 2.0}, std::move(row)));
+        }
+        if (lines.size() > 1) columns.push_back(VStack({Leading, 10.0}, std::move(lines)).Frame(wide, std::nullopt, {Leading, Top}));
+    };
+    column("Synopsis", {{"", title.plot}});
+    column("Cast & Crew", {{title.directors.size() > 1 ? "Directors" : "Director", Joined(title.directors, "\n")}, {"Cast", Joined(title.cast, "\n", kCast)}});
+    const Still* const known = model->KnownOf(video.path);
+    const FilmFacts facts = known != nullptr ? known->facts : FilmFacts();
+    column("Information", {{"Genre", Joined(title.genres, ", ")},
+                           {"Rated", title.certificate},
+                           {"Video", facts.width > 0 ? std::to_string(facts.width) + " \xC3\x97 " + std::to_string(facts.height) + ", " + facts.codec : std::string()},
+                           {"Audio", Joined(facts.sounds, "\n")},
+                           {"Subtitles", Joined(facts.subtitles, "\n")},
+                           {"File", Utf8(PathOf(video.path).filename())}});
+    return HStack({Top, kCardGap}, std::move(columns)).Padding(Runtime::EdgeInsets{24.0, kSidebar + kPageMargin, 0.0, kPageMargin});
+}
 
 void Play(const CatalogueModel& model, const std::string& path, bool fromStart = false) { model.actions.open(PathOf(path), fromStart); }
 
@@ -395,21 +504,26 @@ Element TitlePage(const Model& model, const Title& title) {
     if (show) add(Number(Seasons(title).size(), "season", "seasons")), add(Number(title.videos.size(), "episode", "episodes"));
     else add(LengthText(model->DurationOf(video.path)));
 
-    C::ControlOverlay name = Words(title.name, 22.0, kWhite, Weight::Bold);
-    std::vector<Element> column{C::TextBlock(std::move(name), {.limit = 2, .widest = 280.0})};
+    add(title.certificate);
+    // The file says what it is made of when a picture of it is read; the banner may have another.
+    if (model->KnownOf(video.path) == nullptr) model->Look(video.path, kSmallStill, kSmallStill * 9 / 16, [](const std::shared_ptr<const Still>&) {});
+
+    std::vector<Element> column{Element(TitleName{model, title.name, title.logo}).Id("name " + title.id)};
     const auto below = [&](Element part, double top) { column.push_back(std::move(part).Padding(Runtime::EdgeInsets{top, 0.0, 0.0, 0.0})); };
     if (show) {
         std::string which = (video.season.value_or(1) == 0 ? "Special " : "S" + std::to_string(video.season.value_or(1)) + ", E") + std::to_string(video.episode);
         if (!video.title.empty()) which += " \xC2\xB7 " + video.title;
         below(Line(which, 13.0, White(kFaded)).Frame(280.0, std::nullopt, {Leading, Center}), 8.0);
     }
+    if (!title.genres.empty()) below(Line(Joined(title.genres, " \xC2\xB7 ", 3), 13.0, White(kFaded)), 8.0);
+    if (const std::string& plot = show && !video.plot.empty() ? video.plot : title.plot; !plot.empty()) below(C::TextBlock(Words(plot, 13.0, White(kFaded)), {.limit = 2, .widest = 280.0}), 8.0);
     if (!about.empty()) below(Line(about, 13.0, White(kFaded)), 8.0);
     std::vector<Element> buttons{PlayButton{video.path, played > 0.0 ? TimeText(*seen) : "Play", played, "play.fill", [model = model.get(), path = video.path] { Play(*model, path); }}};
     if (played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), path = video.path] { Play(*model, path, true); }).Id("again " + video.path));
     below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
 
     std::vector<Element> page{ZStack(Runtime::Alignment{Leading, Bottom},
-                                     {Element(BannerPicture{model, video.path}).Id("banner " + video.path).AspectRatio(kRatio, Runtime::ContentMode::Fill).Frame(model->body.width, height).Clipped(),
+                                     {Element(BannerPicture{model, video.path, title.backdrop}).Id("banner " + (title.backdrop.empty() ? video.path : title.backdrop)).AspectRatio(kRatio, Runtime::ContentMode::Fill).Frame(model->body.width, height).Clipped(),
                                       Shown(BannerShade(), "banner shade").Frame(width, height).Padding(Runtime::EdgeInsets{0.0, kSidebar, 0.0, 0.0}),
                                       VStack({Leading, 0.0}, std::move(column)).Padding(Runtime::EdgeInsets{0.0, kSidebar + kPageMargin, kPageMargin, 0.0})})
                                   .Frame(model->body.width, height, {Leading, Bottom})};
@@ -418,13 +532,13 @@ Element TitlePage(const Model& model, const Title& title) {
         for (std::size_t i = 0; i < title.videos.size(); ++i) {
             const Video& each = title.videos[i];
             if (show && (i == 0 || title.videos[i - 1].season != each.season)) shelf.parts.push_back({i, SeasonText(each.season.value_or(1))});
-            const std::string file = PathText(PathOf(each.path).stem().filename());
-            std::string label = show ? (each.title.empty() ? EpisodeText(each) : each.title) : PathOf(each.path).stem().empty() ? each.path : file.substr(file.find_last_of("/\\") + 1);
+            std::string label = show ? (each.title.empty() ? EpisodeText(each) : each.title) : Utf8(PathOf(each.path).stem());
             shelf.cards.push_back(Card{model, each.path, each.path, show ? (each.season == 0 ? "SPECIAL " : "EPISODE ") + std::to_string(each.episode) : std::string(), std::move(label), {}, true, 0.0,
-                                       [model = model.get(), path = each.path] { Play(*model, path); }, {}, SeenCopy(*model, each.path)});
+                                       [model = model.get(), path = each.path] { Play(*model, path); }, {}, SeenCopy(*model, each.path), each.still});
         }
         page.push_back(Element(std::move(shelf)).Id("shelf " + title.id));
     }
+    page.push_back(Information(model, title, video));
     return VStack({Leading, 0.0}, std::move(page)).Padding(Runtime::EdgeInsets{0.0, 0.0, kPageMargin, 0.0});
 }
 
@@ -450,23 +564,26 @@ Element HomePage(const Model& model) {
     }
     put(std::move(going));
     for (const auto& [kind, heading] : {std::pair(Title::Kind::Film, "Films"), std::pair(Title::Kind::Show, "Shows")}) {
-        Shelf shelf{model, heading, heading, {}};
+        const bool tall = Tall(*model, kind);
+        Shelf shelf{model, heading, heading, {}, tall ? GridStyle::Poster : GridStyle::Wide};
         for (const Title& title : *model->titles)
-            if (title.kind == kind && shelf.cards.size() < kShelfMost) shelf.cards.push_back(TitleCard(model, title, 0.0));
+            if (title.kind == kind && shelf.cards.size() < kShelfMost) shelf.cards.push_back(TitleCard(model, title, 0.0, tall));
         put(std::move(shelf));
     }
     return VStack({Leading, 0.0}, std::move(shelves)).Padding(Runtime::EdgeInsets{model->top, 0.0, kPageMargin, 0.0});
 }
 
 Element GridPage(const Model& model, Title::Kind kind, const char* heading) {
-    const double width = PageWidth(*model), card = CardWidth(GridStyle::Library, width);
+    const bool tall = Tall(*model, kind);
+    const GridStyle style = tall ? GridStyle::Poster : GridStyle::Library;
+    const double width = PageWidth(*model), card = CardWidth(style, width);
     std::vector<Runtime::GridSection> sections(1);
     for (const Title& title : *model->titles)
-        if (title.kind == kind) sections[0].cells.push_back(Element(TitleCard(model, title, card)).Id("cell " + title.id));
+        if (title.kind == kind) sections[0].cells.push_back(Element(TitleCard(model, title, card, tall)).Id("cell " + title.id));
     Runtime::GridItem column;
     column.kind = Runtime::GridItem::Kind::Fixed, column.a = card, column.spacing = kCardGap;
     Runtime::LazyVGridOptions grid;
-    grid.columns.assign(ColumnsOf(GridStyle::Library, width), column), grid.alignment = Leading, grid.spacing = kCardGap;
+    grid.columns.assign(ColumnsOf(style, width), column), grid.alignment = Leading, grid.spacing = kCardGap;
     return VStack({Leading, 10.0}, Line(heading, 17.0, kWhite, Weight::Bold), Runtime::LazyVGrid(std::move(grid), std::move(sections)))
         .Padding(Runtime::EdgeInsets{model->top + 16.0, kSidebar + kPageMargin, kPageMargin, kPageMargin});
 }
@@ -561,18 +678,22 @@ void CatalogueScreen::Deliver() {
         if (model_->changed) model_->changed();
     }
     std::vector<CatalogueModel::Waiting> waiting = std::exchange(model_->waiting, {});
-    bool lengths = false;
+    bool facts = false;
     for (CatalogueModel::Waiting& one : waiting) {
         std::shared_ptr<const Still> still = stills_->Find(one.key);
         if (!still) {
             model_->waiting.push_back(std::move(one));
             continue;
         }
-        if (still->duration > 0.0) lengths = model_->durations.insert_or_assign(one.path, still->duration).second || lengths;
+        if (!one.path.empty() && !model_->known.contains(one.path)) {
+            auto read = std::make_shared<Still>(*still);
+            read->picture = read->glow = nullptr;
+            model_->known.emplace(one.path, std::move(read)), facts = true;
+        }
         one.told(std::move(still));
         model_->kept.push_back(one.key);
     }
-    if (lengths && !model_->title.empty() && model_->changed) model_->changed();
+    if (facts && !model_->title.empty() && model_->changed) model_->changed();
     // A card keeps its own picture; what no card shows goes.
     for (; model_->kept.size() > kStillsKept; model_->kept.pop_front()) stills_->Forget(model_->kept.front());
 }

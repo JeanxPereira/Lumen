@@ -1,5 +1,6 @@
 #include "Catalogue/Folders.h"
 
+#include "Catalogue/Artwork.h"
 #include "Catalogue/FileName.h"
 #include "Library.h"
 
@@ -91,7 +92,9 @@ void Folders::Run(std::stop_token stop) {
             std::vector<Found> more = FindFilms(PathOf(folder), stop);
             found.insert(found.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
         }
-        auto titles = std::make_shared<const std::vector<Title>>(Gather(found, LatestYear()));
+        std::vector<Title> gathered = Gather(found, LatestYear());
+        Dress(gathered, stop);
+        auto titles = std::make_shared<const std::vector<Title>>(std::move(gathered));
         if (stop.stop_requested()) return;
         {
             const std::lock_guard<std::mutex> lock(mutex_);

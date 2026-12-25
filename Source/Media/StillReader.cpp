@@ -1,6 +1,7 @@
 #include "Media/StillReader.h"
 
 #include "Media/FrameLight.h"
+#include "Media/Subtitles.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -13,6 +14,8 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace Lumen {
 
@@ -43,6 +46,34 @@ StillReader::~StillReader() {
 
 double StillReader::Duration() const { return format_->duration > 0 ? static_cast<double>(format_->duration) / AV_TIME_BASE : 0.0; }
 
+FilmFacts StillReader::Facts() const {
+    FilmFacts facts;
+    const auto tag = [](const AVStream& stream, const char* name) {
+        const AVDictionaryEntry* const entry = av_dict_get(stream.metadata, name, nullptr, 0);
+        return std::string(entry != nullptr ? entry->value : "");
+    };
+    const auto codec = [](const AVStream& stream) {
+        constexpr std::pair<AVCodecID, const char*> kNames[] = {
+            {AV_CODEC_ID_H264, "H.264"}, {AV_CODEC_ID_HEVC, "HEVC"}, {AV_CODEC_ID_AV1, "AV1"}, {AV_CODEC_ID_VP9, "VP9"}, {AV_CODEC_ID_MPEG4, "MPEG-4"}, {AV_CODEC_ID_AAC, "AAC"},
+            {AV_CODEC_ID_AC3, "Dolby Digital"}, {AV_CODEC_ID_EAC3, "Dolby Digital Plus"}, {AV_CODEC_ID_TRUEHD, "Dolby TrueHD"}, {AV_CODEC_ID_DTS, "DTS"}, {AV_CODEC_ID_FLAC, "FLAC"},
+            {AV_CODEC_ID_OPUS, "Opus"}, {AV_CODEC_ID_MP3, "MP3"}};
+        for (const auto& [id, name] : kNames)
+            if (id == stream.codecpar->codec_id) return std::string(name);
+        return std::string(avcodec_get_name(stream.codecpar->codec_id));
+    };
+    for (unsigned i = 0; i < format_->nb_streams; ++i) {
+        const AVStream& stream = *format_->streams[i];
+        if (static_cast<int>(i) == index_) facts.width = stream.codecpar->width, facts.height = stream.codecpar->height, facts.codec = codec(stream);
+        if (stream.codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            const int channels = stream.codecpar->ch_layout.nb_channels;
+            const std::string places = channels == 1 ? " mono" : channels == 2 ? " stereo" : channels == 6 ? " 5.1" : channels == 8 ? " 7.1" : std::string();
+            facts.sounds.push_back(TrackName({}, tag(stream, "language"), facts.sounds.size() + 1) + ", " + codec(stream) + places);
+        }
+        if (stream.codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) facts.subtitles.push_back(TrackName(tag(stream, "title"), tag(stream, "language"), facts.subtitles.size() + 1));
+    }
+    return facts;
+}
+
 std::vector<double> StillReader::ChapterStarts() const {
     const double start = format_->start_time != AV_NOPTS_VALUE ? static_cast<double>(format_->start_time) / AV_TIME_BASE : 0.0;
     std::vector<double> starts;
@@ -51,10 +82,12 @@ std::vector<double> StillReader::ChapterStarts() const {
 }
 
 // The stream is sought to the key picture and the first picture that comes out is taken: no more than one group of pictures is read.
-std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int width, int height) {
+std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int width, int height, bool fit) {
     const double start = format_->start_time != AV_NOPTS_VALUE ? static_cast<double>(format_->start_time) / AV_TIME_BASE : 0.0;
     const auto at = static_cast<std::int64_t>(std::llround((seconds + start) / av_q2d(format_->streams[index_]->time_base)));
-    if (av_seek_frame(format_, index_, at, AVSEEK_FLAG_BACKWARD) < 0) return nullptr;
+    // A picture's own file is not sought in: its one packet is already read, and a seek drops it.
+    const std::string_view kind = format_->iformat->name;
+    if (!kind.starts_with("image2") && !kind.ends_with("_pipe") && av_seek_frame(format_, index_, at, AVSEEK_FLAG_BACKWARD) < 0) return nullptr;
     avcodec_flush_buffers(decoder_);
     bool got = false;
     // No more than a few hundred packets: a stream that gives no picture by then is left without one.
@@ -73,7 +106,8 @@ std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int wid
     const ToneMap tone(light);
     const double aspect = frame_->sample_aspect_ratio.num > 0 && frame_->sample_aspect_ratio.den > 0 ? av_q2d(frame_->sample_aspect_ratio) : 1.0;
     const double shownWidth = frame_->width * aspect;
-    const double k = std::max(width / shownWidth, static_cast<double>(height) / frame_->height);
+    const double across = width / shownWidth, down = static_cast<double>(height) / frame_->height, k = fit ? std::min(across, down) : std::max(across, down);
+    if (fit) width = std::max(static_cast<int>(std::lround(shownWidth * k)), 1), height = std::max(static_cast<int>(std::lround(frame_->height * k)), 1);
     const int scaledWidth = std::max(static_cast<int>(std::ceil(shownWidth * k)), width), scaledHeight = std::max(static_cast<int>(std::ceil(frame_->height * k)), height);
     scaler_ = sws_getCachedContext(scaler_, frame_->width, frame_->height, static_cast<AVPixelFormat>(frame_->format), scaledWidth, scaledHeight, AV_PIX_FMT_RGBA64,
                                   SWS_BILINEAR, nullptr, nullptr, nullptr);
@@ -98,7 +132,8 @@ std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int wid
         for (int x = 0; x < width; ++x, from += 4, to += 4) {
             std::array<float, 3> rgb = {from[0] / 65535.0f, from[1] / 65535.0f, from[2] / 65535.0f};
             if (light.High()) rgb = tone.Apply(rgb);
-            to[0] = rgb[0], to[1] = rgb[1], to[2] = rgb[2], to[3] = 1.0f;
+            const float clear = fit ? from[3] / 65535.0f : 1.0f;
+            to[0] = rgb[0] * clear, to[1] = rgb[1] * clear, to[2] = rgb[2] * clear, to[3] = clear;
         }
     }
     return picture;

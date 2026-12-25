@@ -1,4 +1,5 @@
 // The catalogue from the names of files (Catalogue/).
+#include "Catalogue/Artwork.h"
 #include "Catalogue/Catalogue.h"
 #include "Catalogue/FileName.h"
 #include "Catalogue/Folders.h"
@@ -131,4 +132,50 @@ TEST_CASE("shelf: a show goes on with the episode after the last one seen") {
     CHECK(NextVideo(show, {seen("x", 0.0), seen("2", 100.0), seen("1", 2700.0)}) == 1);
     CHECK(NextVideo(show, {seen("2", 2700.0), seen("1", 2700.0)}) == 2);
     CHECK(NextVideo(show, {seen("3", 2700.0)}) == 0);
+}
+
+TEST_CASE("artwork: an .nfo's words") {
+    const std::optional<Nfo> film = ReadNfo("\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- made <by> hand -->\n<movie>\n <title>Am&#233;lie &amp; co</title><title>second</title><plot><![CDATA[She <helps>.]]></plot>"
+                                            "<mpaa>Rated R</mpaa><premiered>2001-04-25</premiered><genre>Comedy / Romance</genre><genre>Drama</genre><thumb/>"
+                                            "<actor><name>Audrey Tautou</name><role>Am\xC3\xA9lie</role></actor><set><name>None</name></set><director>J-P Jeunet</director></movie>");
+    REQUIRE(film);
+    CHECK(film->title == "Am\xC3\xA9lie & co");
+    CHECK(film->plot == "She <helps>.");
+    CHECK(film->certificate == "R");
+    CHECK(film->year == 2001);
+    CHECK(film->genres == std::vector<std::string>{"Comedy", "Romance", "Drama"});
+    CHECK(film->cast == std::vector<std::string>{"Audrey Tautou"});
+    CHECK(film->directors == std::vector<std::string>{"J-P Jeunet"});
+    // Several episodes in one file: the first's.
+    CHECK(ReadNfo("<episodedetails><title>One</title></episodedetails><episodedetails><title>Two</title></episodedetails>")->title == "One");
+    CHECK(!ReadNfo("https://www.themoviedb.org/movie/194"));
+    CHECK(!ReadNfo("</movie>"));
+    CHECK(ReadNfo("<movie><title>Cut")->title.empty());
+}
+
+TEST_CASE("artwork: pictures by the film's name, and plain names only in a folder of its own") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "LumenArtwork";
+    fs::remove_all(root);
+    for (const char* file : {"Films/Alien (1979).mkv", "Films/Alien (1979)-Poster.JPG", "Films/Heat (1995).mkv", "Films/poster.jpg", "Films/Dune (2021)/Dune.mkv", "Films/Dune (2021)/poster.jpg",
+                             "Films/Dune (2021)/fanart.png", "Shows/Dark/Season 1/Dark S01E01.mkv", "Shows/Dark/Season 1/Dark S01E01-thumb.jpg", "Shows/Dark/Season 1/poster.jpg", "Shows/Dark/folder.jpg"}) {
+        fs::create_directories((root / file).parent_path());
+        std::ofstream(root / file) << "x";
+    }
+    std::ofstream(root / "Shows/Dark/tvshow.nfo") << "<tvshow><title>Dark</title><plot>Winden.</plot></tvshow>";
+    std::ofstream(root / "Shows/Dark/Season 1/Dark S01E01.nfo") << "<episodedetails><title>Secrets</title></episodedetails>";
+    std::vector<Title> titles = Gather(FindFilms(root, {}), 2027);
+    Dress(titles, {});
+    REQUIRE(titles.size() == 4);
+    const auto named = [&](const std::string& file) { return PathOf(file).filename().string(); };
+    CHECK(named(titles[0].poster) == "Alien (1979)-Poster.JPG");
+    CHECK(PathOf(titles[1].poster) == root / "Shows/Dark/folder.jpg");
+    CHECK(titles[1].plot == "Winden.");
+    CHECK(titles[1].videos[0].title == "Secrets");
+    CHECK(named(titles[1].videos[0].still) == "Dark S01E01-thumb.jpg");
+    CHECK(PathOf(titles[2].poster) == root / "Films/Dune (2021)/poster.jpg");
+    CHECK(named(titles[2].backdrop) == "fanart.png");
+    CHECK(titles[3].name == "Heat");
+    CHECK(titles[3].poster.empty());
+    fs::remove_all(root);
 }

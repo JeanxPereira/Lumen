@@ -62,8 +62,8 @@ void Stills::Run() {
         still->missing = !std::filesystem::exists(request.file, failed);
         if (!still->missing)
             if (const std::unique_ptr<StillReader> reader = StillReader::Open(request.file, stop_)) {
-                still->duration = reader->Duration();
-                still->picture = reader->Take(request.part > 0.0 ? still->duration * request.part : request.seconds, request.width, request.height);
+                still->duration = reader->Duration(), still->facts = reader->Facts();
+                still->picture = reader->Take(request.part > 0.0 ? still->duration * request.part : request.seconds, request.width, request.height, request.fit);
             }
         if (stop_) return;
         if (request.glow && still->picture) still->glow = std::make_shared<const Image>(GlowOf(*still->picture));

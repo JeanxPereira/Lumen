@@ -31,8 +31,10 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   window), Shelf (a grid) or Light (one at a time, in a room lit by its colours); the arrows, Return and the pointer choose.
 - The library (a button of the start screen, or the menu): films and shows from the folders chosen there, told apart by their names
   (`Title (2019)`, `Title S01E02`), in shelves and grids laid out as the TV app's; a title's page plays it, goes on with it or starts it
-  again, and a show's holds its episodes, all seasons in one row. The pictures are the films' own: no posters and no synopsis yet.
-  Settings forgets a folder.
+  again, and a show's holds its episodes, all seasons in one row. Settings forgets a folder.
+- Posters, backdrops, logos and what is told of a title come from the files beside it, named as Kodi and Jellyfin name them:
+  `Film-poster.jpg`, `Film-fanart.jpg`, `Film-clearlogo.png` and `Film.nfo`; in a folder of its own `poster.jpg`, `fanart.jpg`,
+  `clearlogo.png`, `movie.nfo` or `tvshow.nfo`; `Episode-thumb.jpg` and `Episode.nfo`. Without them the pictures are the film's own.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and

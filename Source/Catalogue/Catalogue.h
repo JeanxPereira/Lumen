@@ -16,6 +16,7 @@ struct Video {
     std::optional<int> season;   // none: a film
     int episode = 0, lastEpisode = 0;
     std::string title;           // the episode's, when it is known
+    std::string still = {}, plot = {};   // its picture's file and what happens in it, when they lie beside it (Artwork.h)
     bool operator==(const Video&) const = default;
 };
 
@@ -26,6 +27,9 @@ struct Title {
     std::string name;
     int year = 0;       // 0: not known
     std::vector<Video> videos;   // a show's in order; a film's files, more than one when it is there twice
+    // What lies beside the files (Artwork.h): pictures' files and words, each empty when there is none.
+    std::string poster = {}, backdrop = {}, logo = {}, plot = {}, certificate = {};
+    std::vector<std::string> genres = {}, directors = {}, cast = {};
     bool operator==(const Title&) const = default;
 };
 

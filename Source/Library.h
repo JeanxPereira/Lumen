@@ -45,6 +45,8 @@ std::vector<Seen> FromValue(const Glassier::Asset::Value& value);
 
 // How a path is kept.
 std::string PathText(const std::filesystem::path& file);
+// A path or a part of one as it stands, in UTF-8.
+std::string Utf8(const std::filesystem::path& path);
 std::filesystem::path PathOf(const std::string& text);
 
 // The kept list. Any thread; another Lumen's films are read before each write.

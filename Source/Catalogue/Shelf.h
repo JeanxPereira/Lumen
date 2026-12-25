@@ -13,7 +13,7 @@ namespace Lumen {
 inline constexpr double kPageMargin = 40.0, kCardGap = 20.0;
 
 // The grid styles the app names by number; which one a shelf has is its server's word there, and Lumen's own here.
-enum class GridStyle { Wide, Library };   // 5 (3, 4, 5 columns) and the library's 5 (3, 3, 4)
+enum class GridStyle { Wide, Library, Poster };   // 5 (3, 4, 5 columns), the library's 5 (3, 3, 4) and 4 (5, 6, 8)
 
 // The columns of a page `width` wide, and the width of one.
 std::size_t ColumnsOf(GridStyle style, double width);

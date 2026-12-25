@@ -9,9 +9,9 @@
 namespace Lumen {
 
 std::size_t ColumnsOf(GridStyle style, double width) {
-    constexpr std::size_t kWide[] = {3, 4, 5}, kLibrary[] = {3, 3, 4};
+    constexpr std::size_t kWide[] = {3, 4, 5}, kLibrary[] = {3, 3, 4}, kPoster[] = {5, 6, 8};
     const std::size_t size = width < 1000.0 ? 0 : width < 1320.0 ? 1 : 2;
-    return style == GridStyle::Wide ? kWide[size] : kLibrary[size];
+    return style == GridStyle::Wide ? kWide[size] : style == GridStyle::Poster ? kPoster[size] : kLibrary[size];
 }
 
 double CardWidth(GridStyle style, double width) {
