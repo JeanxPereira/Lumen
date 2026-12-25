@@ -54,8 +54,6 @@ public:
     virtual double CaptionInset() const { return 0.0; }
     // Whether the controls are there now.
     virtual bool Shown() const = 0;
-    // How much of them is, 0 to 1, while they come and go; the window's own buttons go with them.
-    virtual double Reveal() const = 0;
     // Where the pointer is on the timeline, or the knob it holds: over the bar, and the part of the film there, 0 to 1.
     struct Pointed {
         Glassier::Point at;

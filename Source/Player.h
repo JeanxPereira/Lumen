@@ -3,6 +3,7 @@
 // The player: a film with what stands over it (Showing.h), its menu and its settings, as a window's content. Another film takes its place in
 // the same window; the library keeps where each was left. Without a film it shows the start screen (Start/StartScreen.h).
 #include "Controls/Menus.h"
+#include "Controls/Ramp.h"
 #include "Library.h"
 #include "Photon/AddOns.h"
 #include "Catalogue/CatalogueScreen.h"
@@ -127,6 +128,8 @@ private:
     std::shared_ptr<Menus> menus_;
     std::unique_ptr<Photon::AddOns> addOns_;
     std::unique_ptr<Showing> showing_;            // null: the start screen; the window's thread changes it, under mutex_ for the pacing one
+    // The window's title bar over the film: half a second on the default curve, as VideosUI.PlaybackWindow sets its titlebarAlphaValue.
+    Ramp lights_{1.0, 0.5, DefaultPoints};
     NetworkNote note_;                            // over a film from the network
     std::unique_ptr<Glassier::Components::ControlLayers> drop_;
     Glassier::Rect film_;                         // where the film is in the window

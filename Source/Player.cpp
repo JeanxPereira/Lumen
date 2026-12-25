@@ -390,10 +390,15 @@ App::WindowContent Player::Content() {
     content.overText = [this](Point point) { return !showing_ && browsing_ && catalogue_.OverText(point); };
     // On the next episode's page nothing else of the film's shows.
     const auto paged = [this] { return showing_ && showing_->next->Page().Shown(); };
-    content.moving = [this, paged] { return paged() ? showing_->next->Moving() || menus_->Moving() : (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving() || showing_->seek.Moving())); };
+    content.moving = [this, paged] { return lights_.Moving(Now()) || (paged() ? showing_->next->Moving() || menus_->Moving() : (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving() || showing_->seek.Moving()))); };
     content.wake = [this, paged] { return paged() ? showing_->next->Wake() : showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     // The window's buttons leave the film with its controls; the next episode's page and the screens without a film keep them.
-    content.titleBar = [this, paged] { return showing_ && !paged() ? Controls().Reveal() : 1.0; };
+    content.titleBar = [this, paged] {
+        const double now = Now();
+        if (!showing_ || paged()) lights_.Jump(1.0);
+        else lights_.To(Controls().Shown() ? 1.0 : 0.0, now);
+        return lights_.Value(now);
+    };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
     content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
     content.released = [this] { Release(); };

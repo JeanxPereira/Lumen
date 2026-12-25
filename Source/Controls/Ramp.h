@@ -12,6 +12,8 @@ namespace Lumen {
 inline double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 inline constexpr std::array<double, 4> LinearPoints{0.0, 0.0, 1.0, 1.0};
+// kCAMediaTimingFunctionDefault.
+inline constexpr std::array<double, 4> DefaultPoints{0.25, 0.1, 0.25, 1.0};
 
 // A value on its way to another for a time, on a curve's points; a new target is taken from where it is.
 class Ramp {
