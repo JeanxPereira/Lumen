@@ -16,6 +16,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace Lumen {
 
@@ -41,13 +42,13 @@ struct StillRequest {
 
 class Stills {
 public:
-    // `ready` is called on the decoding thread after each.
-    explicit Stills(std::function<void()> ready);
+    // `ready` is called on a decoding thread after each; `threads`: how many are read at once.
+    explicit Stills(std::function<void()> ready, int threads = 1);
     ~Stills();
     Stills(const Stills&) = delete;
     Stills& operator=(const Stills&) = delete;
 
-    // Asked for once a key; `first`: before those that wait.
+    // Asked for once a key; `first`: before those that wait, also when it waits already.
     void Ask(StillRequest request, bool first = false);
     // None until it was looked for.
     std::shared_ptr<const Still> Find(const std::string& key) const;
@@ -63,7 +64,7 @@ private:
     std::atomic<bool> stop_{false};
     std::stop_source fetching_;
     std::function<void()> ready_;
-    std::thread thread_;
+    std::vector<std::thread> threads_;
 };
 
 // A picture's light on a dark room: the picture small in the middle, spread until its shapes are gone.

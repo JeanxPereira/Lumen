@@ -15,6 +15,10 @@ namespace Lumen {
 // The title an add-on lists. Its videos have no path.
 Title TitleOf(const Photon::Meta& meta);
 
+// The title a catalogue listed with all that is told of it: the words and pictures it was listed with stay, for what tells the rest may do so in
+// another language; a story cut short gives way to the whole one.
+Title Whole(const Title& listed, const Photon::Meta& meta);
+
 // Which of a search's results a title of the person's is: the one of its name, from its year or the one beside it; else one of the first two
 // that is from the very year, for a film is found by its name in another language too. Without a year only the same name will do. None else.
 std::optional<std::size_t> Match(const Title& title, const std::vector<Photon::Meta>& results);

@@ -207,6 +207,27 @@ TEST_CASE("search: every add-on that can is asked, each title is there once, and
     CHECK(search.Silent().empty());
 }
 
+TEST_CASE("add-ons: a title made whole keeps the words and pictures it was listed with, and gets its episodes") {
+    Photon::Meta listed, whole;
+    listed.type = whole.type = "series", listed.id = whole.id = "tt0412142";
+    listed.name = "Dr. House", listed.poster = "a", listed.genres = {"Drama"}, listed.description = "O Dr. Gregory House...";
+    whole.name = "House", whole.poster = "b", whole.background = "c", whole.genres = {"Mystery"}, whole.description = "An antisocial doctor.", whole.cast = {"Hugh Laurie"};
+    Photon::Video episode;
+    episode.id = "tt0412142:1:1", episode.title = "Pilot", episode.season = 1, episode.episode = 1;
+    whole.videos = {episode};
+    const Title title = Whole(TitleOf(listed), whole);
+    CHECK(title.name == "Dr. House");
+    CHECK(title.poster == "a");
+    CHECK(title.backdrop == "c");
+    CHECK(title.genres == std::vector<std::string>{"Drama"});
+    CHECK(title.plot == "O Dr. Gregory House...");
+    CHECK(title.cast == std::vector<std::string>{"Hugh Laurie"});
+    REQUIRE(title.videos.size() == 1);
+    CHECK(title.videos[0].title == "Pilot");
+    whole.description = "O Dr. Gregory House \xC3\xA9 um m\xC3\xA9" "dico.";
+    CHECK(Whole(TitleOf(listed), whole).plot == whole.description);   // the listed one was cut short
+}
+
 TEST_CASE("search: the letters on the way to the words are not sent, and none ends it") {
     const auto log = [] {
         std::string text;

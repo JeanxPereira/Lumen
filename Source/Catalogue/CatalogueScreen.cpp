@@ -61,6 +61,9 @@ struct CatalogueModel {
     std::map<std::string, std::shared_ptr<Components::ScrollModel>> scrolls;   // a page's place, kept while others are shown
     std::map<std::string, std::shared_ptr<const Still>> known;                 // what each file is made of, read with its pictures (these let go)
     CatalogueScreen::Actions actions;
+    std::shared_ptr<const Photon::Meta> toldBy;            // what the title told was made whole with; null: only its catalogue's words are there
+    enum class Rest { Asked, Unknown, Off, Coming };       // of a title with only those: Off: Cinemeta, which may know it, is; Coming: it was turned on
+    Rest rest = Rest::Asked;
     std::function<void(const std::string& type, const std::string& id)> look;   // asks what is told of an add-on's title
     std::map<std::string, Photon::Film> after;   // what a show of the add-ons goes on with, by the key of its last episode seen
     // The add-on's film being opened, by its key, and the one that did not with the reason.
@@ -79,13 +82,19 @@ struct CatalogueModel {
     // The pictures: asked for by the cards as they are described, told to them when they come.
     using Told = std::function<void(std::shared_ptr<const Still>)>;
     Stills* stills = nullptr;
-    std::array<Stills*, 4> fetched {};
+    Stills* fetched = nullptr;
     struct Waiting {
         Stills* from = nullptr;
         std::string key, path;   // the film's, empty for a picture's own file
         Told told;
     };
     std::vector<Waiting> waiting;
+    struct Wish {
+        Stills* from = nullptr;
+        StillRequest request;
+        bool ahead = false;   // of a card not in view yet: after all the others
+    };
+    std::vector<Wish> asked;   // in this frame
     std::deque<std::pair<Stills*, std::string>> kept;
 
     const Seen* SeenOf(const std::string& key) const {
@@ -140,14 +149,14 @@ struct CatalogueModel {
         return scroll;
     }
     // A picture kept beside the films or fetched from its address, covering its place or, with `fit`, whole within it.
-    std::shared_ptr<const Still> LookAt(const std::string& file, int width, int height, bool fit, Told told) {
+    std::shared_ptr<const Still> LookAt(const std::string& file, int width, int height, bool fit, Told told, bool ahead = false) {
         StillRequest request{std::to_string(width) + "x" + std::to_string(height) + (fit ? " within " : " ") + file, PathOf(file), 0.0, width, height, false, 0.0, {}, fit};
         Stills* from = stills;
         if (file.starts_with("https://") || file.starts_with("http://")) {
             request.file.clear(), request.fetch = [file](std::stop_token stop) { return Photon::FetchPicture(file, std::move(stop)); };
-            from = fetched[std::hash<std::string>()(file) % fetched.size()];
+            from = fetched;
         }
-        return Ask(std::move(request), {}, std::move(told), from);
+        return Ask(std::move(request), {}, std::move(told), from, ahead);
     }
     // A film's own, where it was left.
     std::shared_ptr<const Still> Look(const std::string& path, int width, int height, Told told) {
@@ -156,11 +165,16 @@ struct CatalogueModel {
         const double at = seen != nullptr ? ResumeAt(*seen) : 0.0;
         return Ask({std::to_string(width) + "x" + std::to_string(height) + " " + std::to_string(at) + " " + path, PathOf(path), at, width, height, false, at > 0.0 ? 0.0 : kUnplayed}, path, std::move(told), stills);
     }
-    std::shared_ptr<const Still> Ask(StillRequest request, const std::string& film, Told told, Stills* from) {
+    std::shared_ptr<const Still> Ask(StillRequest request, const std::string& film, Told told, Stills* from, bool ahead = false) {
         if (std::shared_ptr<const Still> found = from->Find(request.key)) return found;
         waiting.push_back({from, request.key, film, std::move(told)});
-        from->Ask(std::move(request), true);
+        asked.push_back({from, std::move(request), ahead});
         return nullptr;
+    }
+    // At a frame's end: what it asked for goes before what waits, in the order it stands on the page.
+    void AskStills() {
+        for (auto one = asked.rbegin(); one != asked.rend(); ++one) one->from->Ask(std::move(one->request), !one->ahead);
+        asked.clear();
     }
     void Go(Section to) {
         section = to, listing.clear(), focusSearch = to == Section::Search;
@@ -192,7 +206,7 @@ struct CatalogueModel {
     }
     // An add-on's title, as its catalogue tells it until more is.
     void OpenTold(const Photon::Meta& meta) {
-        told = std::make_shared<const Title>(TitleOf(meta));
+        told = std::make_shared<const Title>(TitleOf(meta)), toldBy = nullptr, rest = Rest::Asked;
         if (look) look(meta.type, meta.id);
         Open(told->id);
     }
@@ -219,6 +233,7 @@ constexpr double kRatio = 16.0 / 9.0, kPoster = 2.0 / 3.0, kSidebar = 220.0, kRa
 constexpr int kSmallStill = 480, kLargeStill = 1920;
 constexpr std::size_t kStillsKept = 80;   // each small one is 2 MB
 constexpr std::size_t kShelfMost = 20;
+constexpr int kFetchedAtOnce = 8;         // most of a fetch is waiting for the server
 constexpr Color kWhite{1.0f, 1.0f, 1.0f, 1.0f}, kBlack{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr Color kPlaceholder{27.0f / 255.0f, 22.0f / 255.0f, 26.0f / 255.0f, 1.0f};
 constexpr Color kGround{30.0f / 255.0f, 30.0f / 255.0f, 30.0f / 255.0f, 1.0f};
@@ -301,6 +316,7 @@ struct Card {
     bool tall = false;             // a poster
     std::string film = {};         // an add-on's film, by its key: the status is its own
     std::function<void()> versions = {};   // the button over it, while the pointer is there, that shows them
+    bool ahead = false;            // it is described before it comes into view
     State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
     State<int> pointed = 0;        // 1: the card, 2: its button
     // Another picture makes it another card: it keeps the one it has.
@@ -313,7 +329,7 @@ struct Card {
             constexpr double kStep = 60.0;
             const int across = tall ? static_cast<int>(std::ceil(width * model->scale / kStep) * kStep) : kSmallStill, down = tall ? across * 3 / 2 : across * 9 / 16;
             const auto told = [still = still](std::shared_ptr<const Still> come) { still.Set(std::move(come)); };
-            if (!art.empty()) now = model->LookAt(art, across, down, false, told);
+            if (!art.empty()) now = model->LookAt(art, across, down, false, told, ahead);
             else if (!path.empty()) now = model->Look(path, across, down, told);
         }
         const bool bare = art.empty() && path.empty();   // nothing to show a picture of
@@ -353,7 +369,7 @@ struct Card {
         return VStack({Leading, 0.0}, std::move(lines)).Frame(width, std::nullopt, {Leading, Top});
     }
     bool operator==(const Card& other) const {
-        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && film == other.film && !action == !other.action && !versions == !other.versions;
+        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && film == other.film && ahead == other.ahead && !action == !other.action && !versions == !other.versions;
     }
 };
 
@@ -491,6 +507,7 @@ struct Shelf {
             const Card& each = cards[i];
             Card placed = each;
             placed.width = card, placed.hovered = Tells(3);
+            placed.ahead = static_cast<double>(i + 1) * step <= at || static_cast<double>(i) * step >= at + width;
             row.push_back(Element(std::move(placed)).Id(each.Key()));
         }
         Element shelf = HStack({Top, kCardGap}, std::move(row))
@@ -705,9 +722,22 @@ Element TitlePage(const Model& model, const Title& title) {
             below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
             if (!model->refused.empty()) below(C::TextBlock(Words(model->why, 13.0, White(kFaded)), {.limit = 2, .widest = 280.0}), 10.0);
         }
-    } else if (!here) {
+    }
+    if (!here && show && title.videos.empty()) {
+        // The episodes are what a show is played by: the page says why they are not there.
+        using Rest = CatalogueModel::Rest;
+        const auto say = [&](const char* words) { below(C::TextBlock(Words(words, 13.0, White(kFaded)), {.widest = 280.0}), 16.0); };
+        if (model->toldBy) say("There are no episodes to show yet.");
+        else if (model->rest == Rest::Asked) say("Looking for the episodes\xE2\x80\xA6");
+        else if (model->rest == Rest::Coming) say("Asking Cinemeta\xE2\x80\xA6");
+        else if (model->rest == Rest::Unknown) say("None of your add-ons told of its episodes.");
+        else {
+            say("Your add-ons do not tell of its episodes. Cinemeta, Stremio\xE2\x80\x99s catalog, does. While it is on, it is also sent the names of the titles in your folders.");
+            below(PlayButton{"cinemeta", "Turn On Cinemeta", 0.0, "plus", model->actions.useCinemeta}, 12.0);
+        }
+    } else if (!here && !offered) {
         below(Line("Not in your folders", 13.0, White(kSecondary), Weight::Medium), 20.0);
-    } else {
+    } else if (here) {
         std::vector<Element> buttons{PlayButton{video.path, played > 0.0 ? TimeText(*seen) : "Play", played, "play.fill", [model = model.get(), path = video.path] { Play(*model, path); }}};
         if (played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), path = video.path] { Play(*model, path, true); }).Id("again " + video.path));
         below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
@@ -1019,12 +1049,24 @@ struct SidebarView {
     bool operator==(const SidebarView& other) const { return model == other.model; }
 };
 
+// How far the add-ons are with a title told by its catalogue alone.
+CatalogueModel::Rest RestOf(const Photon::AddOns& addOns, const Photon::Catalogues& catalogues, const std::string& type, const std::string& id) {
+    using Rest = CatalogueModel::Rest;
+    for (const Photon::Row& row : addOns.Rows())
+        if (row.kept.BuiltIn()) {
+            // Turned on, it says who it is before it is asked.
+            if (row.kept.on && row.kept.addon.json.empty() && row.health != Photon::Health::Failing) return Rest::Coming;
+            if (!catalogues.Unknown(type, id)) return Rest::Asked;
+            return !row.kept.on && id.starts_with("tt") ? Rest::Off : Rest::Unknown;
+        }
+    return catalogues.Unknown(type, id) ? Rest::Unknown : Rest::Asked;
+}
+
 } // namespace
 
 CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::AddOns& addOns, Actions actions)
-    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), catalogues_(actions_.redraw), search_(actions_.redraw), streams_(actions_.redraw), folders_(actions_.redraw) {
-    model_->actions = actions_, model_->stills = stills_.get();
-    for (std::size_t i = 0; i < fetched_.size(); ++i) fetched_[i] = std::make_unique<Stills>(actions_.redraw), model_->fetched[i] = fetched_[i].get();
+    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), fetched_(std::make_unique<Stills>(actions_.redraw, kFetchedAtOnce)), catalogues_(actions_.redraw), search_(actions_.redraw), streams_(actions_.redraw), folders_(actions_.redraw) {
+    model_->actions = actions_, model_->stills = stills_.get(), model_->fetched = fetched_.get();
     model_->offered = [this](const Title& title) {
         const auto [type, id] = ToldOf(title.id);
         return !id.empty() && Photon::Offers(addOns_.Active(), type, id);
@@ -1079,6 +1121,8 @@ void CatalogueScreen::Read() {
     if (before != revision_ && !model_->words.empty()) Find();
     catalogues_.Ask(addOns_.Active());
     LookNext();
+    if (model_->told && !model_->toldBy)
+        if (const auto [type, id] = ToldOf(model_->told->id); !id.empty()) catalogues_.Look(type, id);
     folders_.Read();
 }
 
@@ -1173,10 +1217,10 @@ void CatalogueScreen::DeliverAddOns() {
         return true;
     });
     // More is told of the title shown than its catalogue did.
-    if (model_->told && model_->told->id == model_->title) {
+    if (model_->told && !model_->toldBy && model_->told->id == model_->title) {
         const auto [type, id] = ToldOf(model_->title);
-        if (const std::shared_ptr<const Photon::Meta> meta = catalogues_.Looked(type, id))
-            if (Title told = TitleOf(*meta); told != *model_->told) model_->told = std::make_shared<const Title>(std::move(told)), changed = true;
+        if ((model_->toldBy = catalogues_.Looked(type, id))) model_->told = std::make_shared<const Title>(Whole(*model_->told, *model_->toldBy)), changed = true;
+        else if (const CatalogueModel::Rest rest = RestOf(addOns_, catalogues_, type, id); std::exchange(model_->rest, rest) != rest) changed = true;
     }
     if (changed && model_->changed) model_->changed();
     // The next page once less than two windows of this one are left.
@@ -1241,6 +1285,7 @@ bool CatalogueScreen::Update(const Stage& stage, std::vector<Render::Layer*>& or
         if (view == page_.get() && std::exchange(model_->focusSearch, false)) page_->Input().FocusText();
         view->UpdateLayers(stage.renderer.Layers(), stage.body, stage.scale, stage.now);
     }
+    model_->AskStills();
     // The sidebar's glass over the page, its corners square as System Settings' is.
     Components::GlassShape shape;
     shape.configuration.Variant = Material::Recipe::GlassVariant::Sidebar;

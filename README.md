@@ -40,7 +40,7 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   `clearlogo.png`, `movie.nfo` or `tvshow.nfo`; `Episode-thumb.jpg` and `Episode.nfo`. Without them the pictures are the film's own.
 - Photon, the add-ons (`Source/Photon`): servers that answer Stremio's protocol; none of their code runs here. Settings has them in the
   person's order, each on or off, and adds one by its address, which is shown nowhere since it can hold a key. Cinemeta is there from the
-  start, off.
+  start, off; a show whose episodes no add-on tells of offers to turn it on.
   A title they list plays when one of them has a stream of it at an address: the likeliest are tried in order until one opens. The film is
   read ahead of the playing, waits when the network is late, and pauses with the reason when it is lost; Play tries again. Torrents are not
   played.

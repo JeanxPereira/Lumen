@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -47,6 +48,20 @@ Title TitleOf(const Photon::Meta& meta) {
     }
     Fill(title, meta);
     return title;
+}
+
+Title Whole(const Title& listed, const Photon::Meta& meta) {
+    Title whole = TitleOf(meta);
+    const auto keep = [](std::string& to, const std::string& from) {
+        if (!from.empty()) to = from;
+    };
+    std::string_view begun = listed.plot;
+    for (const std::string_view cut : {"...", "\xE2\x80\xA6"})
+        if (begun.ends_with(cut)) begun.remove_suffix(cut.size());
+    if (!whole.plot.starts_with(begun)) whole.plot = listed.plot;
+    keep(whole.name, listed.name), keep(whole.poster, listed.poster), keep(whole.backdrop, listed.backdrop), keep(whole.logo, listed.logo);
+    if (!listed.genres.empty()) whole.genres = listed.genres;
+    return whole;
 }
 
 std::optional<std::size_t> Match(const Title& title, const std::vector<Photon::Meta>& results) {
