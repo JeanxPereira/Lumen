@@ -54,10 +54,10 @@ public:
     int Run(Glassier::App::WindowOptions options, Glassier::App::WindowContent content, std::string* error);
 
     // Another film in this one's place, opened on a thread of its own while this one goes on; the last asked for wins. A file that is no
-    // film is told to the person, and this one stays. Any thread.
-    void Change(const std::filesystem::path& film);
-    // The same for a film an add-on lists: the add-ons are asked where it is. `told`: the catalogue or the start screen says why when it does
-    // not open, else a dialog does.
+    // film is told to the person, and this one stays; `told`: as below. Any thread.
+    void Change(const std::filesystem::path& film, bool told = false);
+    // The same for a film an add-on lists: the add-ons are asked where it is. `told`: the catalogue, the start screen or the card of
+    // the next episode says why when it does not open, else a dialog does.
     void Change(Photon::Wanted film, bool told = true);
     // What is being opened is no longer wanted.
     void GiveUp();
@@ -89,8 +89,8 @@ private:
     Style& Controls() { return *tvStyle_ ? static_cast<Style&>(showing_->tv) : showing_->av; }
     // A film with the window it is in, taken up where it was left.
     std::unique_ptr<Showing> Make(std::shared_ptr<Media> media, Place film);
-    static void OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film);
-    // `open` is called on the thread and gives the film with its place, or why not; `told`: what is shown without a film is told that, else a dialog says it.
+    static void OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film, bool told = false);
+    // `open` is called on the thread and gives the film with its place, or why not; `told`: the screen is told that, else a dialog says it.
     using Opens = std::function<std::shared_ptr<Media>(std::stop_token stop, Place* place, std::string* why)>;
     static void OpenNext(const std::shared_ptr<Inbox>& inbox, Opens open, bool told);
     // The film that waits, if one does, or the start screen, in the place of what is under `parent`.

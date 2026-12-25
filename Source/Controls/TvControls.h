@@ -28,6 +28,7 @@ public:
     bool Moving() const override;
     std::optional<double> Wake() const override;
     // What the TV app keeps free under the subtitles (verticalLegibleContentInsets), more while the controls show.
+    double CardInset() const override { return 128.0; }
     double CaptionInset() const override { return visibility_.Shown() ? 66.0 : 30.0; }
     void Hold() override;
     // The timeline held as a scrub holds it (a check).

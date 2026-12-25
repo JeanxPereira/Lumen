@@ -8,6 +8,7 @@
 #include "Controls/TvControls.h"
 #include "Library.h"
 #include "Media/Media.h"
+#include "UpNext.h"
 #include "Video/VideoLayer.h"
 
 #include <Glassier/Types.h>
@@ -44,6 +45,7 @@ struct Showing {
     AvControls av;
     TvControls tv;
     std::unique_ptr<AddOnSubtitles> added;   // null: no one is asked
+    std::unique_ptr<UpNext> next;            // the episode after it
 };
 
 // What a film is called: its title tag, else its file's name.

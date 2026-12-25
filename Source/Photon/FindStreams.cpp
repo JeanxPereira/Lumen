@@ -22,6 +22,14 @@ int Away(const Stream& stream, const Film& film) {
 
 } // namespace
 
+std::optional<Film> FilmAfter(const Film& last, const Meta& meta, std::string_view now) {
+    const Video* const next = NextVideo(meta, last.video, now);
+    if (next == nullptr) return std::nullopt;
+    Film film = last;
+    film.video = next->id, film.season = next->season, film.episode = next->episode.value_or(0), film.still = next->thumbnail, film.within = !next->streams.empty();
+    return film;
+}
+
 bool Offers(const std::vector<Addon>& addOns, const std::string& type, const std::string& id) {
     return std::ranges::any_of(addOns, [&](const Addon& each) { return each.manifest.Supports({"stream", type, id, {}}); });
 }

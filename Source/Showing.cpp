@@ -61,7 +61,10 @@ void Showing::AskSubtitles(std::vector<Photon::Addon> addOns, std::optional<Chos
     if (place.film) added = std::make_unique<AddOnSubtitles>(*media, std::move(addOns), *place.film, place.stream, std::move(wish));
 }
 
-void Showing::Release() { av.Release(), tv.Release(), captions.Release(), video.Release(); }
+void Showing::Release() {
+    if (next) next->Release();
+    av.Release(), tv.Release(), captions.Release(), video.Release();
+}
 
 std::string NameOf(const Media& media, const std::filesystem::path& file) {
     if (std::string title = media.Title(); !title.empty()) return title;
