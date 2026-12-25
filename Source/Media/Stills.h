@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 
@@ -33,6 +34,8 @@ struct StillRequest {
     int width = 0, height = 0;
     bool glow = false;
     double part = 0.0;   // above 0: this part of the film's length, in place of `seconds`
+    // The file, when it has to be fetched first: called on the decoding thread, it may wait; empty when it cannot be had.
+    std::function<std::filesystem::path(std::stop_token)> fetch = {};
     bool fit = false;    // the whole picture within the size, as large as it is then, clear where it is: a logo
 };
 
@@ -58,6 +61,7 @@ private:
     std::deque<StillRequest> waiting_;
     std::map<std::string, std::shared_ptr<const Still>> found_;   // null: asked for
     std::atomic<bool> stop_{false};
+    std::stop_source fetching_;
     std::function<void()> ready_;
     std::thread thread_;
 };

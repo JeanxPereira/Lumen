@@ -91,7 +91,7 @@ struct Video {
 // A film, a series or a channel. In a catalog's answer the videos are not there.
 struct Meta {
     std::string id, type, name, poster, posterShape, background, logo, description, releaseInfo, runtime, rating, released;
-    std::vector<std::string> genres;
+    std::vector<std::string> genres, directors, cast;
     std::string defaultVideo;
     bool live = false;
     std::vector<Video> videos;   // in order: seasons, then their episodes, the specials (season 0) last

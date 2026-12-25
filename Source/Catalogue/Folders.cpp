@@ -66,6 +66,7 @@ void Folders::Read() {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         wanted_ = reading_ = true;
+        completing_.request_stop();
     }
     asked_.notify_one();
 }
@@ -82,10 +83,13 @@ bool Folders::Reading() const {
 
 void Folders::Run(std::stop_token stop) {
     while (true) {
+        std::stop_token completing;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             if (!asked_.wait(lock, stop, [this] { return wanted_; })) return;
             wanted_ = false;
+            completing_ = {};
+            completing = completing_.get_token();
         }
         std::vector<Found> found;
         for (const std::string& folder : KeptFolders()) {
@@ -94,14 +98,27 @@ void Folders::Run(std::stop_token stop) {
         }
         std::vector<Title> gathered = Gather(found, LatestYear());
         Dress(gathered, stop);
-        auto titles = std::make_shared<const std::vector<Title>>(std::move(gathered));
         if (stop.stop_requested()) return;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            titles_ = std::move(titles), reading_ = wanted_;
+        if (completes_) {
+            const std::stop_callback over(stop, [this] {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                completing_.request_stop();
+            });
+            // What takes long shows meanwhile as it is: the first of it comes soon enough for no page to be drawn twice when it is all kept.
+            completes_(gathered, completing, [this](const std::vector<Title>& so) { Publish(so); });
         }
-        if (changed_) changed_();
+        if (stop.stop_requested()) return;
+        Publish(std::move(gathered));
     }
+}
+
+void Folders::Publish(std::vector<Title> titles) {
+    auto shown = std::make_shared<const std::vector<Title>>(std::move(titles));
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        titles_ = std::move(shown), reading_ = wanted_;
+    }
+    if (changed_) changed_();
 }
 
 } // namespace Lumen

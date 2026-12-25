@@ -21,6 +21,7 @@ Stills::~Stills() {
         const std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
     }
+    fetching_.request_stop();
     wanted_.notify_all();
     thread_.join();
 }
@@ -58,6 +59,7 @@ void Stills::Run() {
             waiting_.pop_front();
         }
         auto still = std::make_shared<Still>();
+        if (request.fetch) request.file = request.fetch(fetching_.get_token());
         std::error_code failed;
         still->missing = !std::filesystem::exists(request.file, failed);
         if (!still->missing)

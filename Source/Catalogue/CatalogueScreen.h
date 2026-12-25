@@ -1,15 +1,18 @@
 #pragma once
 
 // The catalogue over the person's folders, composed as the TV app's (Evidence: VideosUI, Tv*26B131.md): a sidebar, a page of shelves, the
-// films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves.
+// films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves, from what
+// lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves.
 //
-// Open seams: CatalogueService (what no file beside a film says, asked of a service), ShelfPan (a shelf turns by its arrows
+// Open seams: AddOnPlay (a title of an add-on's that is not in the folders is told of and does not play yet), ShelfPan (a shelf turns by its arrows
 // alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read),
 // BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
 #include "Catalogue/Folders.h"
 #include "Controls/Style.h"
 #include "Library.h"
 #include "Media/Stills.h"
+#include "Photon/AddOns.h"
+#include "Photon/Catalogues.h"
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/HostingView.h>
@@ -19,6 +22,8 @@
 #include <Glassier/Render/Layer.h>
 #include <Glassier/Runtime/Input.h>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -38,15 +43,16 @@ public:
         std::function<void(Glassier::Components::MenuRequest)> menu;
         std::function<void()> redraw;                                      // a frame wanted, from any thread
     };
-    CatalogueScreen(std::filesystem::path assets, Actions actions);
+    // `addOns` outlives it.
+    CatalogueScreen(std::filesystem::path assets, const Photon::AddOns& addOns, Actions actions);
     ~CatalogueScreen();
     CatalogueScreen(const CatalogueScreen&) = delete;
     CatalogueScreen& operator=(const CatalogueScreen&) = delete;
 
     // The films played, the last one first; the page stays where it was.
     void Show(std::vector<Seen> films);
-    // The folders read again, on a thread.
-    void Read() { folders_.Read(); }
+    // The folders read again, and the add-ons asked, on threads.
+    void Read();
     void SetTitleBar(double height);
     bool Update(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
     void Release();
@@ -60,6 +66,7 @@ public:
 
 private:
     void Deliver();
+    void DeliverAddOns();
 
     std::filesystem::path assets_;
     Actions actions_;
@@ -68,7 +75,11 @@ private:
     std::shared_ptr<const Glassier::Components::LabelMeasure> measure_;
     std::unique_ptr<Glassier::Components::ControlLayers> glass_;
     bool made_ = false;
+    const Photon::AddOns& addOns_;
+    std::uint64_t revision_ = 0;       // the add-ons' when they were last asked; 0: the library was not opened
     std::unique_ptr<Stills> stills_;   // last: their threads ask for frames
+    std::array<std::unique_ptr<Stills>, 4> fetched_;   // the pictures that have to be fetched, some at a time
+    Photon::Catalogues catalogues_;
     Folders folders_;
 };
 

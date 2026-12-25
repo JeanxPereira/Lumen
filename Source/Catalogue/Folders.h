@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,9 @@ class Folders {
 public:
     // `changed` is called from the reading thread.
     explicit Folders(std::function<void()> changed);
+    // Titles completed with what does not lie beside their files, before the first Read; it shows them as they come by the function it is given.
+    using Completes = std::function<void(std::vector<Title>&, std::stop_token, const std::function<void(const std::vector<Title>&)>&)>;
+    void Complete(Completes completes) { completes_ = std::move(completes); }
     ~Folders();
     Folders(const Folders&) = delete;
     Folders& operator=(const Folders&) = delete;
@@ -37,8 +41,11 @@ public:
 
 private:
     void Run(std::stop_token stop);
+    void Publish(std::vector<Title> titles);
 
     std::function<void()> changed_;
+    Completes completes_;
+    std::stop_source completing_;   // asked to stop when the folders are read again
     mutable std::mutex mutex_;
     std::condition_variable_any asked_;
     bool wanted_ = false, reading_ = false;

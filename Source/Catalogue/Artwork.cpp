@@ -83,6 +83,7 @@ void Take(Nfo& nfo, const std::vector<std::string>& at, const std::string& text)
     else if (name == "outline" && nfo.plot.empty()) nfo.plot = text;
     else if (name == "mpaa") nfo.certificate = text.starts_with("Rated ") ? text.substr(6) : text;
     else if (name == "year") year();
+    else if ((name == "uniqueid" || name == "id" || name == "imdbid") && text.size() > 4 && text.starts_with("tt") && text.find_first_not_of("0123456789", 2) == std::string::npos) nfo.imdb = text;
     else if ((name == "premiered" || name == "releasedate") && nfo.year == 0) year();
     else if (name == "director") nfo.directors.push_back(text);
     else if (name == "genre") {
@@ -228,7 +229,7 @@ void Dress(std::vector<Title>& titles, std::stop_token stop) {
         if (std::optional<Nfo> nfo = NfoAt(told)) {
             if (!nfo->title.empty()) title.name = std::move(nfo->title);
             if (nfo->year != 0) title.year = nfo->year;
-            title.plot = std::move(nfo->plot), title.certificate = std::move(nfo->certificate);
+            title.plot = std::move(nfo->plot), title.certificate = std::move(nfo->certificate), title.imdb = std::move(nfo->imdb);
             title.genres = std::move(nfo->genres), title.directors = std::move(nfo->directors), title.cast = std::move(nfo->cast);
         }
         if (!show) continue;

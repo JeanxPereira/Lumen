@@ -6,6 +6,7 @@
 #include "Media/Kinds.h"
 #include "Pace.h"
 #include "Photon/AddOnsPane.h"
+#include "Photon/Kept.h"
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/GroupedForm.h>
@@ -118,13 +119,18 @@ std::unique_ptr<Player> Player::Start(const std::filesystem::path& assets, bool 
 }
 
 Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move(assets)), remembers_(remembers), inbox_(std::make_shared<Inbox>()), menus_(std::make_shared<Menus>(assets_)),
+      addOns_(std::make_unique<Photon::AddOns>([this] {
+          if (settings_) settings_->Refresh();
+          Redraw();
+      })),
       start_(assets_, {[this](const std::filesystem::path& film) { Change(film); }, [this] { Choose(); }, [this] { Browse(true); }, [this] { Redraw(); }}),
-      catalogue_(assets_, {[this](const std::filesystem::path& film, bool fromStart) {
+      catalogue_(assets_, *addOns_, {[this](const std::filesystem::path& film, bool fromStart) {
                                if (std::optional<Seen> seen = fromStart ? library_.Find(PathText(film)) : std::nullopt) seen->position = 0.0, library_.Remember(std::move(*seen));
                                Change(film);
                            },
                            [this] { ChooseFolder(); }, [this](Components::MenuRequest request) { menus_->Ask(std::move(request)); }, [this] { Redraw(); }}) {
     inbox_->player = this;
+    if (const std::filesystem::path data = App::DataFolder(); !data.empty()) Photon::KeepIn(data / "Lumen" / "Answers");
     stage_->FollowSaved();
     // The settings window: System Settings' Appearance pane (the appearance and the Liquid Glass) and the player's own.
     std::vector<App::SidebarPane> panes;
@@ -141,12 +147,11 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
     addOns.detail = [this] { return Runtime::Element(Photon::AddOnsPane{addOns_.get()}); };
     panes.push_back(std::move(addOns));
     settings_ = std::make_unique<App::SettingsWindow>(assets_, stage_, std::move(panes));
-    addOns_ = std::make_unique<Photon::AddOns>([this] { settings_->Refresh(); });
 }
 
 // The settings window's thread and those that open films call the player: they are done with it before it goes.
 Player::~Player() {
-    settings_->Close();
+    settings_->Close(), addOns_->Close();
     const std::lock_guard<std::mutex> lock(inbox_->mutex);
     inbox_->player = nullptr;
 }

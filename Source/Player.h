@@ -113,6 +113,7 @@ private:
     std::shared_ptr<Inbox> inbox_;
     Glassier::Render::Layer black_;
     std::shared_ptr<Menus> menus_;
+    std::unique_ptr<Photon::AddOns> addOns_;
     std::unique_ptr<Showing> showing_;            // null: the start screen; the window's thread changes it, under mutex_ for the pacing one
     std::unique_ptr<Glassier::Components::ControlLayers> drop_;
     double volume_ = 1.0;                         // what the next film takes from the last
@@ -122,7 +123,6 @@ private:
     std::shared_ptr<std::atomic<bool>> tvStyle_ = std::make_shared<std::atomic<bool>>(false);   // the settings window's thread writes it too
     std::shared_ptr<Glassier::App::Stage> stage_ = std::make_shared<Glassier::App::Stage>();
     std::unique_ptr<Glassier::App::SettingsWindow> settings_;
-    std::unique_ptr<Photon::AddOns> addOns_;      // after the window it tells of its changes
     Glassier::Platform::PressPhases phases_;
     mutable std::mutex mutex_;
     Glassier::Platform::WindowHost* host_ = nullptr;

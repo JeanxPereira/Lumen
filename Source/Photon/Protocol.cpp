@@ -232,6 +232,12 @@ std::optional<Meta> ToMeta(const Value& entry) {
     meta.background = TextOf(entry, "background"), meta.logo = TextOf(entry, "logo"), meta.description = TextOf(entry, "description");
     meta.releaseInfo = LooseText(entry, "releaseInfo"), meta.runtime = LooseText(entry, "runtime"), meta.rating = LooseText(entry, "imdbRating");
     meta.released = TextOf(entry, "released"), meta.genres = Texts(entry, "genres");
+    meta.directors = Texts(entry, "director"), meta.cast = Texts(entry, "cast");
+    // The newer form: links, each to a page of its category.
+    for (const auto& [category, names] : {std::pair("Genres", &meta.genres), std::pair("Directors", &meta.directors), std::pair("Cast", &meta.cast)})
+        if (const Value* links = Of(entry, "links", Value::Kind::Array); links != nullptr && names->empty())
+            for (const Value& link : links->items)
+                if (std::string name = TextOf(link, "name"); TextOf(link, "category") == category && !name.empty()) names->push_back(std::move(name));
     if (const Value* hints = Of(entry, "behaviorHints", Value::Kind::Dictionary)) meta.defaultVideo = TextOf(*hints, "defaultVideoId"), meta.live = Flag(*hints, "isLive");
     meta.live = meta.live || meta.type == "tv";
     meta.videos = VideosIn(entry);

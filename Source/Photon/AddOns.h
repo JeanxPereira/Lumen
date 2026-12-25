@@ -8,6 +8,7 @@
 
 #include <Glassier/Asset/PropertyList.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -55,12 +56,17 @@ struct Offer {
 class AddOns {
 public:
     explicit AddOns(std::function<void()> changed);
+    ~AddOns() { Close(); }
     // Requests on their way are given up, and `changed` is not called after.
-    ~AddOns();
+    void Close();
     AddOns(const AddOns&) = delete;
     AddOns& operator=(const AddOns&) = delete;
 
     std::vector<Row> Rows() const;
+    // Those that are on and said who they are, in order.
+    std::vector<Addon> Active() const;
+    // Another number once that list may be another.
+    std::uint64_t Revision() const;
     Offer Offered() const;
 
     // The add-on at an address is asked who it is; nothing is kept before Accept.

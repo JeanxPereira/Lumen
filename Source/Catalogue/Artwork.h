@@ -15,7 +15,7 @@
 namespace Lumen {
 
 struct Nfo {
-    std::string title, plot, certificate;
+    std::string title, plot, certificate, imdb;
     int year = 0;
     std::vector<std::string> genres, directors, cast;
     bool operator==(const Nfo&) const = default;

@@ -5,6 +5,7 @@
 #include "Photon/Network.h"
 #include "Photon/Protocol.h"
 
+#include <chrono>
 #include <functional>
 #include <stop_token>
 #include <string>
@@ -21,9 +22,11 @@ struct Addon {
 // The addon at an address typed or pasted.
 Failure Install(std::string_view typed, std::stop_token stop, Addon* addon, const FetchLimits& limits = {});
 
-Failure AskCatalog(const Addon& addon, const Request& request, std::stop_token stop, std::vector<Meta>* metas, const FetchLimits& limits = {});
+// These two are kept (Kept.h): an answer that still holds is not asked for again, and an old one stands in when the add-on does not answer.
+// `holds`: for how long at least, whatever the answer says.
+Failure AskCatalog(const Addon& addon, const Request& request, std::stop_token stop, std::vector<Meta>* metas, const FetchLimits& limits = {}, std::chrono::seconds holds = {});
 // From the first addon, in their order, that knows the item.
-Failure AskMeta(const std::vector<Addon>& addons, const std::string& type, const std::string& id, std::stop_token stop, Meta* meta, const FetchLimits& limits = {});
+Failure AskMeta(const std::vector<Addon>& addons, const std::string& type, const std::string& id, std::stop_token stop, Meta* meta, const FetchLimits& limits = {}, std::chrono::seconds holds = {});
 
 struct StreamsAnswer {
     std::size_t addon = 0;   // its place in the list

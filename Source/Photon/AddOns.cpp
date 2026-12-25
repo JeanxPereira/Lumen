@@ -41,7 +41,7 @@ Kept Cinemeta() {
     Kept kept;
     kept.on = false;
     kept.addon.address = kCinemeta, kept.addon.manifest.name = "Cinemeta";
-    kept.addon.manifest.description = "Films and series with their posters and stories";
+    kept.addon.manifest.description = "Films and series, and the posters and stories your own files lack; it is sent their names";
     return kept;
 }
 
@@ -141,6 +141,7 @@ struct AddOns::Board {
     std::function<void()> changed;   // none once the list's owner is gone
     std::stop_source stop;           // everything's
     std::vector<Kept> list;
+    std::uint64_t revision = 1;
     std::map<std::string, Told, std::less<>> told;
     Offer offer;
     std::stop_source look;           // the offer's request
@@ -150,6 +151,7 @@ struct AddOns::Board {
     void Change(Edit edit) {
         list = Load();
         edit(list);
+        ++revision;
         std::string error;
         if (!Preferences::SetValue(kDomain, kKey, ToValue(list), &error)) std::fprintf(stderr, "Lumen: the add-ons were not kept: %s\n", error.c_str());
     }
@@ -164,7 +166,7 @@ AddOns::AddOns(std::function<void()> changed) : board_(std::make_shared<Board>()
     board_->list = Load();
 }
 
-AddOns::~AddOns() {
+void AddOns::Close() {
     const std::lock_guard<std::mutex> lock(board_->mutex);
     board_->changed = nullptr;
     board_->stop.request_stop(), board_->look.request_stop();
@@ -178,6 +180,19 @@ std::vector<Row> AddOns::Rows() const {
         rows.push_back(told != board_->told.end() ? Row {kept, told->second.health, told->second.trouble} : Row {kept, Health::Unasked, {}});
     }
     return rows;
+}
+
+std::vector<Addon> AddOns::Active() const {
+    const std::lock_guard<std::mutex> lock(board_->mutex);
+    std::vector<Addon> active;
+    for (const Kept& kept : board_->list)
+        if (kept.on && !kept.addon.json.empty()) active.push_back(kept.addon);
+    return active;
+}
+
+std::uint64_t AddOns::Revision() const {
+    const std::lock_guard<std::mutex> lock(board_->mutex);
+    return board_->revision;
 }
 
 Offer AddOns::Offered() const {
