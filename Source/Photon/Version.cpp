@@ -150,6 +150,25 @@ void Add(std::string& all, const std::string& words) {
 
 } // namespace
 
+const char* NameOf(Sharpness sharpness) {
+    switch (sharpness) {
+        case Sharpness::UltraHd: return "4K";
+        case Sharpness::QuadHd: return "1440p";
+        case Sharpness::FullHd: return "1080p";
+        case Sharpness::Hd: return "720p";
+        case Sharpness::Standard: return "SD";
+        case Sharpness::Unsaid: break;
+    }
+    return "Other";
+}
+
+Sharpness SharpnessOf(const Version& version) {
+    if (version.quality.empty()) return Sharpness::Unsaid;
+    if (version.quality == "1080i") return Sharpness::FullHd;
+    const auto named = std::ranges::find(kSharpnesses, std::string_view(version.quality), [](Sharpness each) { return std::string_view(NameOf(each)); });
+    return named != kSharpnesses.end() ? *named : Sharpness::Standard;
+}
+
 std::string SizeText(std::uint64_t bytes) {
     const double size = static_cast<double>(bytes);
     if (size >= 1e12) return std::format("{:.2f} TB", size / 1e12);

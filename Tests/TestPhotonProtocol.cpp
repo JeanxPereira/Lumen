@@ -1,5 +1,6 @@
 // The protocol with no network (Photon/Protocol.h).
 #include "Photon/Protocol.h"
+#include "Photon/Streams.h"
 #include "Photon/Version.h"
 
 #include <doctest/doctest.h>
@@ -209,6 +210,17 @@ TEST_CASE("version: the sharpness and the range, whoever says them") {
     CHECK(Told("x", "A Film UHD Dolby Vision").range == "Dolby Vision");
     CHECK(Told("720p", "from 2160p").quality == "720p");
     CHECK(Told("x", "Vision of a Dolby").range.empty());
+}
+
+TEST_CASE("version: the kinds a list is narrowed to, the sharpest first") {
+    const auto of = [](std::string name) { return SharpnessOf(Told(std::move(name), "")); };
+    CHECK(of("2160p") == Sharpness::UltraHd);
+    CHECK(of("1080i") == Sharpness::FullHd);
+    CHECK(of("480p") == Sharpness::Standard);
+    CHECK(of("CDN") == Sharpness::Unsaid);
+    const std::vector<StreamGroup> groups{{"A", {}, {Sharpness::Unsaid, Sharpness::Hd}}, {"B", {}, {Sharpness::UltraHd, Sharpness::Hd}}};
+    CHECK(SharpnessesOf(groups) == std::vector<Sharpness>{Sharpness::UltraHd, Sharpness::Hd, Sharpness::Unsaid});
+    CHECK(SharpnessesOf({}).empty());
 }
 
 TEST_CASE("version: sizes") {
