@@ -29,6 +29,8 @@ std::optional<Following> FollowingFile(const std::filesystem::path& file, std::s
 // The other episodes of its season beside a file: the one after it, the one before, and so on away from it. Blocks.
 std::vector<std::filesystem::path> SeasonBeside(const std::filesystem::path& file, std::stop_token stop);
 
+// Where a chapter in the film's second half says its credits begin.
+std::optional<double> CreditsOf(const std::vector<Chapter>& chapters, double duration);
 // The second from which the next one is offered: where a chapter in the film's second half says its credits begin, else shortly before the end.
 // `before`: how long, unless the film is short. None for a film whose length is not known.
 std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double duration, double before = 30.0);

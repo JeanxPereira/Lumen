@@ -67,7 +67,7 @@ std::vector<std::uint32_t> PrintOf(std::span<const float> samples) {
     return print;
 }
 
-std::vector<std::uint32_t> ReadPrint(const std::filesystem::path& file, double seconds, std::stop_token stop) {
+SoundPrint ReadPrint(const std::filesystem::path& file, FilmPart part, double seconds, std::stop_token stop) {
     AVFormatContext* opened = avformat_alloc_context();
     opened->interrupt_callback = {[](void* token) { return static_cast<std::stop_token*>(token)->stop_requested() ? 1 : 0; }, &stop};
     const std::u8string name = file.u8string();
@@ -90,6 +90,14 @@ std::vector<std::uint32_t> ReadPrint(const std::filesystem::path& file, double s
     const double start = opened->start_time != AV_NOPTS_VALUE ? static_cast<double>(opened->start_time) / AV_TIME_BASE : 0.0;
     // The credits' music is one the episodes have in common too.
     if (opened->duration > 0) seconds = std::min(seconds, static_cast<double>(opened->duration) / AV_TIME_BASE * 0.5);
+    double from = 0.0;
+    if (part == FilmPart::Ending) {
+        if (opened->duration <= 0) return {};
+        from = static_cast<double>(opened->duration) / AV_TIME_BASE - seconds;
+        // By the pictures: some files have an index of those alone.
+        const int pictures = av_find_best_stream(opened, AVMEDIA_TYPE_VIDEO, -1, index, nullptr, 0), by = pictures >= 0 ? pictures : index;
+        if (av_seek_frame(opened, by, static_cast<std::int64_t>((from + start) / av_q2d(opened->streams[by]->time_base)), AVSEEK_FLAG_BACKWARD) < 0) return {};
+    }
     const auto most = static_cast<std::size_t>(seconds * kPrintRate);
     std::vector<float> samples;
     samples.reserve(most + kPrintRate);
@@ -103,7 +111,8 @@ std::vector<std::uint32_t> ReadPrint(const std::filesystem::path& file, double s
             if (swr_init(made) < 0) return false;
         }
         if (frame->best_effort_timestamp != AV_NOPTS_VALUE) {
-            const double at = static_cast<double>(frame->best_effort_timestamp) * av_q2d(stream.time_base) - start;
+            const double at = static_cast<double>(frame->best_effort_timestamp) * av_q2d(stream.time_base) - start - from;
+            if (samples.empty() && at < 0.0 && from > 0.0) return true;   // between the picture sought and the part
             const auto place = static_cast<std::size_t>(std::clamp(at, 0.0, seconds) * kPrintRate);
             if (place > samples.size() + kPrintRate / 4) samples.resize(place);
         }
@@ -123,35 +132,48 @@ std::vector<std::uint32_t> ReadPrint(const std::filesystem::path& file, double s
     }
     if (stop.stop_requested()) return {};
     samples.resize(std::min(samples.size(), most));
-    return PrintOf(samples);
+    return {from, PrintOf(samples)};
 }
 
 std::optional<Common> CommonSound(std::span<const std::uint32_t> one, std::span<const std::uint32_t> other, double least, double most) {
     constexpr int kAlike = 9;   // of 32 signs that differ; two sounds that have nothing in common differ in 16
     const auto gap = static_cast<std::ptrdiff_t>(2.0 / kPrintSeconds);   // a run goes on over what a voice covers
     const auto first = static_cast<std::ptrdiff_t>(one.size()), second = static_cast<std::ptrdiff_t>(other.size());
-    std::ptrdiff_t best = 0, from = 0;
+    const auto alike = [&](std::ptrdiff_t i, std::ptrdiff_t lag) {
+        const std::uint32_t a = one[static_cast<std::size_t>(i)], b = other[static_cast<std::size_t>(i - lag)];
+        return a != 0 && b != 0 && std::popcount(a ^ b) <= kAlike;
+    };
+    std::ptrdiff_t best = 0, from = 0, lagged = 0;
     // Each place of one over the other, and the runs of moments that are alike.
     for (std::ptrdiff_t lag = 1 - second; lag < first; ++lag) {
         std::ptrdiff_t began = -1, last = -1, count = 0;
         const auto end = [&] {
             const std::ptrdiff_t length = last - began + 1;
             // Most of it is alike: moments that only happen to be are few.
-            if (began >= 0 && count * 2 >= length && length > best && static_cast<double>(length) * kPrintSeconds <= most) best = length, from = began;
+            if (began >= 0 && count * 2 >= length && length > best && static_cast<double>(length) * kPrintSeconds <= most) best = length, from = began, lagged = lag;
             began = -1, count = 0;
         };
         for (std::ptrdiff_t i = std::max<std::ptrdiff_t>(lag, 0); i < std::min(first, second + lag); ++i) {
-            const std::uint32_t a = one[static_cast<std::size_t>(i)], b = other[static_cast<std::size_t>(i - lag)];
-            if (a == 0 || b == 0 || std::popcount(a ^ b) > kAlike) continue;
+            if (!alike(i, lag)) continue;
             if (began >= 0 && i - last > gap) end();
             if (began < 0) began = i;
             last = i, ++count;
         }
         end();
     }
+    // A moment alike by chance within the gap is no edge: the run begins and ends with a second a third of which is alike.
+    const auto moments = static_cast<std::ptrdiff_t>(1.0 / kPrintSeconds);
+    const auto dense = [&](std::ptrdiff_t at) {
+        std::ptrdiff_t count = 0;
+        for (std::ptrdiff_t i = at; i < at + moments; ++i) count += alike(i, lagged) ? 1 : 0;
+        return count * 3 > moments;
+    };
+    while (best > moments && !(alike(from, lagged) && dense(from))) ++from, --best;
+    while (best > moments && !(alike(from + best - 1, lagged) && dense(from + best - moments))) --best;
     if (static_cast<double>(best) * kPrintSeconds < least) return std::nullopt;
     // A moment's window reaches past its step.
-    return Common{static_cast<double>(from) * kPrintSeconds, static_cast<double>(from + best - 1) * kPrintSeconds + static_cast<double>(kPrintWindow) / kPrintRate * 0.5};
+    return Common{static_cast<double>(from) * kPrintSeconds, static_cast<double>(from + best - 1) * kPrintSeconds + static_cast<double>(kPrintWindow) / kPrintRate * 0.5,
+                  static_cast<double>(from - lagged) * kPrintSeconds};
 }
 
 } // namespace Lumen

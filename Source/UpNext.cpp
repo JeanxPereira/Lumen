@@ -1,10 +1,13 @@
 #include "UpNext.h"
 
 #include "Library.h"
+#include "Pace.h"
 #include "Photon/Kept.h"
+#include "Skips.h"
 
 #include <Glassier/Components/Primitives.h>
 #include <Glassier/UI.h>
+#include <GlassierApp/App.h>
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +29,7 @@ struct UpNext::Board {
     std::stop_source stop;
     std::function<void()> redraw;   // null: the card went
     std::optional<Following> found;
+    std::optional<double> credits;
 };
 
 namespace {
@@ -90,6 +94,8 @@ UpNext::UpNext(Media& media, const Place& place, std::vector<Photon::Addon> addO
     page_ = std::make_unique<PostPlay>(assets, model_);
     card_ = std::make_unique<FilmCard>(std::move(assets), View{model_}, [](Size body) { return Size{WidthIn(body), kHeight}; });
     if (!from_) return;
+    // The sound is read of files alone, as for an opening.
+    if (!place.Remote() && media.HasSound() && !CreditsOf(media.Chapters(), media.Duration())) unread_ = place.file;
     std::thread([board = board_, place, addOns = std::move(addOns), stop = board_->stop.get_token()] {
         std::optional<Following> found = FindFollowing(place, addOns, stop);
         const std::lock_guard<std::mutex> lock(board->mutex);
@@ -97,6 +103,21 @@ UpNext::UpNext(Media& media, const Place& place, std::vector<Photon::Addon> addO
         board->found = std::move(found);
         board->redraw();
     }).detach();
+}
+
+void UpNext::SeekCredits() {
+    if (!unread_.empty() && media_.Position() >= media_.Duration() * 0.5 && Next())
+        std::thread([board = board_, file = std::exchange(unread_, {}), stop = board_->stop.get_token()] {
+            KeepBehind();
+            const std::filesystem::path data = App::DataFolder();
+            const std::optional<double> credits = FindCredits(file, data.empty() ? data : data / "Lumen" / "Sounds", stop);
+            const std::lock_guard<std::mutex> lock(board->mutex);
+            if (!credits || !board->redraw) return;
+            board->credits = credits;
+            board->redraw();
+        }).detach();
+    const std::lock_guard<std::mutex> lock(board_->mutex);
+    if (const std::optional<double> credits = std::exchange(board_->credits, std::nullopt)) from_ = std::min(*from_, *credits), pageFrom_ = std::min(*pageFrom_, *credits);
 }
 
 UpNext::~UpNext() {
@@ -176,6 +197,7 @@ void UpNext::Tell(const Stage& stage) {
 bool UpNext::UpdatePage(const Stage& stage, bool page, std::vector<Render::Layer*>& order, std::string* error) {
     constexpr double kAhead = 15.0;   // the pictures are there when they are shown
     paged_ = page;
+    SeekCredits();
     const std::optional<double> from = page ? pageFrom_ : from_;
     // Gone back in the film, it is offered again.
     if (away_ && from && media_.Position() < *from) away_ = false;

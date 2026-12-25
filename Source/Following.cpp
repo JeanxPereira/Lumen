@@ -109,10 +109,14 @@ std::optional<Following> FindFollowing(const Place& place, const std::vector<Pho
     return next;
 }
 
+std::optional<double> CreditsOf(const std::vector<Chapter>& chapters, double duration) {
+    const auto credits = std::ranges::find_if(chapters, [&](const Chapter& chapter) { return chapter.start >= duration * 0.5 && chapter.start < duration && NamesCredits(chapter.title); });
+    return credits != chapters.end() ? std::optional(credits->start) : std::nullopt;
+}
+
 std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double duration, double before) {
     if (duration <= 0.0) return std::nullopt;
-    const auto credits = std::ranges::find_if(chapters, [&](const Chapter& chapter) { return chapter.start >= duration * 0.5 && chapter.start < duration && NamesCredits(chapter.title); });
-    if (credits != chapters.end()) return credits->start;
+    if (const std::optional<double> credits = CreditsOf(chapters, duration)) return credits;
     return duration - (duration >= 600.0 ? before : std::min(10.0, duration / 3.0));
 }
 

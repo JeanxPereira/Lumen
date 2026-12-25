@@ -2,7 +2,6 @@
 
 #include "Following.h"
 #include "Library.h"
-#include "Media/SoundPrint.h"
 
 #include <algorithm>
 #include <cctype>
@@ -20,7 +19,10 @@ namespace fs = std::filesystem;
 
 constexpr double kLeast = 15.0, kMost = 180.0;   // seconds of an opening: less is a sound of the show's, more is the same episode
 constexpr double kSearched = 600.0;              // of each film's beginning
-constexpr std::uint32_t kKept = 0x3150534C;      // "LSP1": what a kept print's file begins with
+constexpr double kEnding = 480.0;                // and of its end
+constexpr std::size_t kAsked = 3;                // other episodes: one may have no opening, or another
+constexpr std::uint32_t kKept = 0x3150534C, kKeptEnding = 0x3145534C;   // "LSP1", "LSE1": what a kept print's file begins with; an ending's
+                                                                        // says next from which thousandth of a second it is
 
 // A chapter's name without its case, its number and what is around it: "Opening 1" is "opening".
 std::string Plain(std::string title) {
@@ -36,35 +38,39 @@ bool Among(const std::string& name, std::initializer_list<const char*> names) {
 }
 
 // What a file is known by: its path, and that it is still the same.
-fs::path KeptPrint(const fs::path& file, const fs::path& folder) {
+fs::path KeptPrint(const fs::path& file, FilmPart part, const fs::path& folder) {
     std::error_code failed;
     const std::string named = PathText(file) + "|" + std::to_string(fs::file_size(file, failed)) + "|" + std::to_string(fs::last_write_time(file, failed).time_since_epoch().count());
     std::uint64_t hash = 0xCBF29CE484222325;   // FNV-1a
     for (const char c : named) hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3;
-    return folder / (std::format("{:016x}", hash) + ".print");
+    return folder / (std::format("{:016x}", hash) + (part == FilmPart::Ending ? ".ending" : ".print"));
 }
 
-std::vector<std::uint32_t> PrintOfFile(const fs::path& file, const fs::path& folder, std::stop_token stop) {
-    const fs::path at = folder.empty() ? fs::path() : KeptPrint(file, folder);
+SoundPrint PrintOfFile(const fs::path& file, FilmPart part, const fs::path& folder, std::stop_token stop) {
+    const fs::path at = folder.empty() ? fs::path() : KeptPrint(file, part, folder);
+    const bool ending = part == FilmPart::Ending;
     if (std::ifstream in(at, std::ios::binary); !at.empty() && in) {
         const std::string bytes((std::istreambuf_iterator<char>(in)), {});
         std::vector<std::uint32_t> kept(bytes.size() / sizeof(std::uint32_t));
         std::copy_n(bytes.data(), kept.size() * sizeof(std::uint32_t), reinterpret_cast<char*>(kept.data()));
-        if (!kept.empty() && kept.front() == kKept) return kept.erase(kept.begin()), kept;
+        if (!ending && !kept.empty() && kept.front() == kKept) return {0.0, {kept.begin() + 1, kept.end()}};
+        if (ending && kept.size() >= 2 && kept.front() == kKeptEnding) return {kept[1] / 1000.0, {kept.begin() + 2, kept.end()}};
     }
-    std::vector<std::uint32_t> print = ReadPrint(file, kSearched, stop);
+    SoundPrint print = ReadPrint(file, part, ending ? kEnding : kSearched, stop);
     if (at.empty() || stop.stop_requested()) return print;
     // A file without a sound is kept too: it is not read again.
     std::error_code failed;
     fs::create_directories(folder, failed);
-    const fs::path part = fs::path(at).replace_extension(".part");
+    const fs::path unfinished = fs::path(at).replace_extension(ending ? ".ending.part" : ".part");
     {
-        std::ofstream out(part, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(&kKept), sizeof(kKept));
-        out.write(reinterpret_cast<const char*>(print.data()), static_cast<std::streamsize>(print.size() * sizeof(std::uint32_t)));
+        std::ofstream out(unfinished, std::ios::binary);
+        std::vector<std::uint32_t> words{ending ? kKeptEnding : kKept};
+        if (ending) words.push_back(static_cast<std::uint32_t>(print.from * 1000.0));
+        words.insert(words.end(), print.moments.begin(), print.moments.end());
+        out.write(reinterpret_cast<const char*>(words.data()), static_cast<std::streamsize>(words.size() * sizeof(std::uint32_t)));
         if (!out) return print;
     }
-    fs::rename(part, at, failed);
+    fs::rename(unfinished, at, failed);
     return print;
 }
 
@@ -83,12 +89,30 @@ std::vector<Skip> SkipsOf(const std::vector<Chapter>& chapters, double duration)
 }
 
 std::optional<Skip> FindOpening(const fs::path& file, const fs::path& kept, std::stop_token stop) {
-    constexpr std::size_t kAsked = 3;   // an episode may have no opening, or another
     const std::vector<fs::path> others = SeasonBeside(file, stop);
     if (others.empty()) return std::nullopt;
-    const std::vector<std::uint32_t> own = PrintOfFile(file, kept, stop);
+    const std::vector<std::uint32_t> own = PrintOfFile(file, FilmPart::Beginning, kept, stop).moments;
     for (std::size_t i = 0; i < others.size() && i < kAsked && !own.empty() && !stop.stop_requested(); ++i)
-        if (const std::optional<Common> common = CommonSound(own, PrintOfFile(others[i], kept, stop), kLeast, kMost)) return Skip{common->from, common->to, "Skip Intro"};
+        if (const std::optional<Common> common = CommonSound(own, PrintOfFile(others[i], FilmPart::Beginning, kept, stop).moments, kLeast, kMost)) return Skip{common->from, common->to, "Skip Intro"};
+    return std::nullopt;
+}
+
+std::optional<double> CreditsIn(const SoundPrint& own, const SoundPrint& other) {
+    constexpr double kShortest = 20.0, kLongest = 420.0;
+    constexpr double kAfter = 35.0;   // what may follow them: a preview of the next, a studio's name; more is a scene, not to be passed over
+    const std::optional<Common> common = CommonSound(own.moments, other.moments, kShortest, kLongest);
+    if (!common) return std::nullopt;
+    const double from = own.from + common->from, length = common->to - common->from;
+    if (own.End() - from - length > kAfter || other.End() - other.from - common->other - length > kAfter) return std::nullopt;
+    return from;
+}
+
+std::optional<double> FindCredits(const fs::path& file, const fs::path& kept, std::stop_token stop) {
+    const std::vector<fs::path> others = SeasonBeside(file, stop);
+    if (others.empty()) return std::nullopt;
+    const SoundPrint own = PrintOfFile(file, FilmPart::Ending, kept, stop);
+    for (std::size_t i = 0; i < others.size() && i < kAsked && !own.moments.empty() && !stop.stop_requested(); ++i)
+        if (const std::optional<double> credits = CreditsIn(own, PrintOfFile(others[i], FilmPart::Ending, kept, stop))) return credits;
     return std::nullopt;
 }
 

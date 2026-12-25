@@ -66,4 +66,23 @@ TEST_CASE("skips: the opening two episodes have in common, at another place, lou
     CHECK(PrintOf(std::vector<float>(100)).empty());
 }
 
+TEST_CASE("skips: the credits are the sound in common near the end of both, and not a scene's music") {
+    const std::vector<float> music = Music(1, 40.0);
+    const SoundPrint own{1000.0, Episode(2, 300.0, music, 250.0, 0.7f)}, late{500.0, Episode(3, 280.0, music, 220.0, 0.4f)}, early{500.0, Episode(4, 280.0, music, 190.0, 0.4f)};
+    const std::optional<double> credits = CreditsIn(own, late);
+    REQUIRE(credits.has_value());
+    CHECK(std::abs(*credits - 1250.0) < 0.6);
+    // Wherever they are in the other: what is alike by chance beside them does not move their edges.
+    for (const double at : {205.0, 210.0, 215.0, 220.0, 225.5, 230.0})
+        for (const unsigned seed : {3u, 8u, 9u, 10u}) {
+            const std::optional<Common> common = CommonSound(own.moments, Episode(seed, 280.0, music, at, 0.4f), 20.0, 420.0);
+            REQUIRE(common.has_value());
+            CHECK(std::abs(common->from - 250.0) < 0.6);
+            CHECK(std::abs(common->to - 290.0) < 0.6);
+        }
+    CHECK_FALSE(CreditsIn(own, early).has_value());
+    CHECK_FALSE(CreditsIn(early, own).has_value());
+    CHECK_FALSE(CreditsIn(own, {500.0, Episode(5, 280.0, {}, 0.0, 1.0f)}).has_value());
+}
+
 TEST_SUITE_END();
