@@ -8,13 +8,16 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ActionButton.h>
+#include <Glassier/Components/ContentUnavailableView.h>
 #include <Glassier/Components/LayerParts.h>
 #include <Glassier/Components/Primitives.h>
 #include <Glassier/Components/ScrollContainer.h>
 #include <Glassier/Components/SidebarList.h>
+#include <Glassier/Components/TextField.h>
 #include <Glassier/Material/SdfEffect/RoundedCorners.h>
 #include <Glassier/Runtime/Animation.h>
 #include <Glassier/UI.h>
+#include <GlassierApp/App.h>
 
 #include <algorithm>
 #include <array>
@@ -30,7 +33,7 @@ namespace Lumen {
 
 using namespace Glassier;
 
-enum class Section { Home, Films, Shows };
+enum class Section { Home, Films, Shows, Search };
 
 struct CatalogueModel {
     std::shared_ptr<const std::vector<Title>> titles = std::make_shared<const std::vector<Title>>();
@@ -43,6 +46,11 @@ struct CatalogueModel {
     std::string listing;       // the add-on's catalogue under it, shown whole; empty: the section's page
     std::shared_ptr<const Title> told;      // the title shown when it is an add-on's
     Photon::Listings listings;              // the add-ons' catalogues
+    std::string words;                      // what is searched, as it was typed
+    Photon::Listings found;                 // what the add-ons have of it
+    bool searching = false, focusSearch = false;   // they are asked; the field takes the keys at the next frame
+    std::vector<std::string> silent;        // the add-ons that failed at it
+    std::function<void()> find;             // asks them
     std::map<std::string, std::size_t> ownBy;   // the person's titles by IMDb's id and by name and year
     std::map<std::string, double> turned;   // where each shelf was turned to, for one that is described again
     Size body;
@@ -146,9 +154,18 @@ struct CatalogueModel {
         return nullptr;
     }
     void Go(Section to) {
-        section = to, listing.clear();
+        section = to, listing.clear(), focusSearch = to == Section::Search;
         Open({});
     }
+    void SearchFor(std::string typed) {
+        if (std::exchange(words, std::move(typed)) == words) return;
+        ScrollOf(std::to_string(static_cast<int>(Section::Search)))->SetOffset(0.0);
+        find();
+        if (changed) changed();
+        actions.redraw();
+    }
+    // The search's page, with nothing over it.
+    bool Searches() const { return section == Section::Search && title.empty() && listing.empty(); }
     void Back() {
         if (title.empty()) listing.clear();
         Open({});
@@ -767,6 +784,44 @@ Element ListingPage(const Model& model, const Photon::Listing& listing) {
     return Grid(model, GridStyle::Poster, std::move(heading), std::move(cards));
 }
 
+constexpr double kSearchField = 36.0, kSearchTop = 8.0;
+
+Element SearchBar(const Model& model) {
+    std::vector<Element> bar{C::EditedSearchField("Films and Shows", model->words, [model = model.get()](std::string typed) { model->SearchFor(std::move(typed)); }).Frame(C::SearchToolbarItemMaxWidth, kSearchField).Id("search")};
+    if (!model->silent.empty()) bar.push_back(Line(Joined(model->silent, ", ") + " did not answer.", 13.0, White(kSecondary)));
+    return HStack({.spacing = 12.0}, std::move(bar)).Padding(Runtime::EdgeInsets{model->top + kSearchTop, kSidebar + kPageMargin, 0.0, kPageMargin}).Id("search bar");
+}
+
+Element NothingFound(const Model& model) {
+    const bool typed = model->words.find_first_not_of(' ') != std::string::npos;
+    Element nothing = !typed             ? Element(C::ContentUnavailableView{"Search", "magnifyingglass", "Films and shows in your folders and from your add-ons."})
+                      : model->searching ? Line("Searching\xE2\x80\xA6", 17.0, White(kSecondary), Weight::Bold)
+                                         : Element(C::ContentUnavailableView::Search(model->words));
+    return std::move(nothing).Frame(PageWidth(*model), model->body.height - model->top - kSearchTop - kSearchField).Padding(Runtime::EdgeInsets{0.0, kSidebar, 0.0, 0.0});
+}
+
+// What the words find: the person's own titles, then a shelf for each catalogue that has some.
+Element FoundPage(const Model& model) {
+    const std::vector<const Title*> own = FindTitles(*model->titles, model->words);
+    std::vector<Element> shelves{SearchBar(model)};
+    if (!own.empty()) {
+        const bool tall = std::ranges::count_if(own, [](const Title* title) { return !title->poster.empty(); }) * 2 >= static_cast<std::ptrdiff_t>(own.size());
+        Shelf shelf{model, "own", "In Your Folders", {}, tall ? GridStyle::Poster : GridStyle::Wide};
+        // The same titles are the same shelf, whatever was typed to find them.
+        for (const Title* title : own) shelf.cards.push_back(TitleCard(model, *title, 0.0, tall)), shelf.id += " " + title->id;
+        std::string id = shelf.id;
+        shelves.push_back(Element(std::move(shelf)).Id(std::move(id)));
+    }
+    for (const std::shared_ptr<const Photon::Listing>& listing : model->found) {
+        Shelf shelf{model, listing->id, KindsOf(*listing), {}, GridStyle::Poster};
+        shelf.note = listing->addOn;
+        for (const Photon::Meta& meta : listing->metas) shelf.cards.push_back(ToldCard(model, meta, 0.0));
+        shelves.push_back(Element(std::move(shelf)).Id(listing->id));
+    }
+    if (shelves.size() == 1) shelves.push_back(NothingFound(model));
+    return VStack({Leading, 0.0}, std::move(shelves)).Padding(Runtime::EdgeInsets{0.0, 0.0, own.empty() && model->found.empty() ? 0.0 : kPageMargin, 0.0});
+}
+
 Element EmptyPage(const Model& model) {
     std::vector<Element> words{Line(model->reading ? "Reading your folders\xE2\x80\xA6" : "No films yet", 22.0, kWhite, Weight::Bold)};
     if (!model->reading) {
@@ -785,12 +840,14 @@ struct PageView {
         const Title* const title = model->Shown();
         std::vector<Element> layers{C::Shape(C::ShapeKind::Rectangle, kGround)};
         const Photon::Listing* const listing = model->ListingShown();
-        if (model->titles->empty() && model->listings.empty()) {
+        const bool searches = model->Searches();
+        if (!searches && title == nullptr && model->titles->empty() && model->listings.empty()) {
             layers.push_back(EmptyPage(model));
         } else {
             const std::string page = title != nullptr ? title->id : listing != nullptr ? listing->id : std::to_string(static_cast<int>(model->section));
             Element content = title != nullptr                     ? TitlePage(model, *title)
                               : listing != nullptr                 ? ListingPage(model, *listing)
+                              : searches                           ? FoundPage(model)
                               : model->section == Section::Films ? GridPage(model, Title::Kind::Film, "Films")
                               : model->section == Section::Shows ? GridPage(model, Title::Kind::Show, "Shows")
                                                                  : HomePage(model);
@@ -811,7 +868,7 @@ struct SidebarView {
         (void)*revision;
         C::SidebarListView list;
         const auto icon = [](const char* symbol) { return C::SymbolImage(symbol, 15.0, Symbol::MediumRegularScalars, kWhite); };
-        list.rows = {{"0", "Home", icon("house")}, {"1", "Films", icon("film")}, {"2", "Shows", icon("tv")}, {"add", "Add Folder\xE2\x80\xA6", icon("folder.badge.plus")}};
+        list.rows = {{"3", "Search", icon("magnifyingglass")}, {"0", "Home", icon("house")}, {"1", "Films", icon("film")}, {"2", "Shows", icon("tv")}, {"add", "Add Folder\xE2\x80\xA6", icon("folder.badge.plus")}};
         list.selection = std::to_string(static_cast<int>(model->section));
         list.select = [model = model.get()](const std::string& id) {
             if (id == "add") model->actions.addFolder();
@@ -825,7 +882,7 @@ struct SidebarView {
 } // namespace
 
 CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::AddOns& addOns, Actions actions)
-    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), catalogues_(actions_.redraw), folders_(actions_.redraw) {
+    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<CatalogueModel>()), addOns_(addOns), stills_(std::make_unique<Stills>(actions_.redraw)), catalogues_(actions_.redraw), search_(actions_.redraw), folders_(actions_.redraw) {
     model_->actions = actions_, model_->stills = stills_.get();
     for (std::size_t i = 0; i < fetched_.size(); ++i) fetched_[i] = std::make_unique<Stills>(actions_.redraw), model_->fetched[i] = fetched_[i].get();
     model_->offered = [this](const Title& title) {
@@ -833,6 +890,7 @@ CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::Add
         return !id.empty() && Photon::Offers(addOns_.Active(), type, id);
     };
     model_->play = [this](const std::string& video) { PlayTold(video); };
+    model_->find = [this] { Find(); };
     model_->look = [this](const std::string& type, const std::string& id) { catalogues_.Look(type, id); };
     // Only Cinemeta is told the names of the person's files, while it is on (the pane says so).
     folders_.Complete([this](std::vector<Title>& titles, std::stop_token stop, const std::function<void(const std::vector<Title>&)>& publish) {
@@ -862,8 +920,14 @@ void CatalogueScreen::SetTitleBar(double height) {
     if (model_->sidebarChanged) model_->sidebarChanged();
 }
 
+void CatalogueScreen::Find() {
+    const std::size_t from = model_->words.find_first_not_of(' ');
+    search_.Ask(addOns_.Active(), from == std::string::npos ? std::string() : model_->words.substr(from, model_->words.find_last_not_of(' ') - from + 1));
+}
+
 void CatalogueScreen::Read() {
-    revision_ = addOns_.Revision();
+    const std::uint64_t before = std::exchange(revision_, addOns_.Revision());
+    if (before != revision_ && !model_->words.empty()) Find();
     catalogues_.Ask(addOns_.Active());
     folders_.Read();
 }
@@ -900,6 +964,9 @@ void CatalogueScreen::DeliverAddOns() {
     bool changed = revision_ != 0 && addOns_.Revision() != revision_;
     if (changed) Read();
     if (Photon::Listings listings = catalogues_.Read(); listings != model_->listings) model_->listings = std::move(listings), changed = true;
+    if (Photon::Listings found = search_.Read(); found != model_->found) model_->found = std::move(found), changed = true;
+    if (const bool searching = search_.Asking(); std::exchange(model_->searching, searching) != searching) changed = true;
+    if (std::vector<std::string> silent = search_.Silent(); silent != model_->silent) model_->silent = std::move(silent), changed = true;
     // More is told of the title shown than its catalogue did.
     if (model_->told && model_->told->id == model_->title) {
         const auto [type, id] = ToldOf(model_->title);
@@ -963,7 +1030,10 @@ bool CatalogueScreen::Update(const Stage& stage, std::vector<Render::Layer*>& or
     }
     Deliver();
     for (Components::HostingView* const view : {page_.get(), sidebar_.get()}) {
-        view->Layout(stage.body, {Appearance::Dark, true, stage.scale, measure_});
+        Components::HostingEnvironment environment{Appearance::Dark, true, stage.scale, measure_, App::SystemClipboard()};
+        environment.accent = kWhite;
+        view->Layout(stage.body, environment);
+        if (view == page_.get() && std::exchange(model_->focusSearch, false)) page_->Input().FocusText();
         view->UpdateLayers(stage.renderer.Layers(), stage.body, stage.scale, stage.now);
     }
     // The sidebar's glass over the page, its corners square as System Settings' is.
@@ -995,7 +1065,20 @@ void CatalogueScreen::Scroll(const Platform::ScrollEvent& event) {
     if (event.position.x >= kSidebar) page_->OnScroll(event, Now());
 }
 
-bool CatalogueScreen::Key(Runtime::Key key, Runtime::KeyPhase phase) {
+void CatalogueScreen::Text(const std::string& utf8) {
+    if (!model_->Searches()) return;
+    if (!page_->Input().FocusTakesText()) page_->Input().FocusText();
+    page_->Input().Text(utf8);
+}
+
+bool CatalogueScreen::OverText(Point point) const { return model_->Searches() && page_->Input().OverText(point); }
+
+bool CatalogueScreen::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
+    if (key == Runtime::Key::F && modifiers.control) {
+        if (phase == Runtime::KeyPhase::Down) model_->Go(Section::Search);
+        return true;
+    }
+    if (model_->Searches()) return page_->OnKey(key, phase, modifiers);
     const Title* const title = model_->Shown();
     if (phase == Runtime::KeyPhase::Up || (title == nullptr && model_->ListingShown() == nullptr)) return false;
     if (key == Runtime::Key::Escape || key == Runtime::Key::Backspace) return model_->Back(), true;

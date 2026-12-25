@@ -353,6 +353,12 @@ App::WindowContent Player::Content() {
     };
     content.pointer = [this](const Platform::PointerEvent& event) { return Pointer(event); };
     content.key = [this](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) { return Key(key, phase, modifiers); };
+    content.text = [this](const std::string& utf8) {
+        if (showing_ || !browsing_) return;
+        catalogue_.Text(utf8);
+        Redraw();
+    };
+    content.overText = [this](Point point) { return !showing_ && browsing_ && catalogue_.OverText(point); };
     content.moving = [this] { return (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && note_.Moving()); };
     content.wake = [this] { return showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
@@ -487,7 +493,7 @@ bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifier
         if (down) Choose();
         return true;
     }
-    return showing_ ? Controls().Key(key, phase, modifiers) : browsing_ ? catalogue_.Key(key, phase) : start_.Key(key, phase);
+    return showing_ ? Controls().Key(key, phase, modifiers) : browsing_ ? catalogue_.Key(key, phase, modifiers) : start_.Key(key, phase);
 }
 
 void Player::OpenMenu(Point at, bool pressed) {

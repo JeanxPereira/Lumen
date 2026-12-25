@@ -2,7 +2,8 @@
 
 // The catalogue over the person's folders, composed as the TV app's (Evidence: VideosUI, Tv*26B131.md): a sidebar, a page of shelves, the
 // films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves, from what
-// lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves.
+// lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves. Search is a row of the sidebar as it is there;
+// what its page looks like is not read, and is Lumen's own.
 //
 // Open seams: AddOnResume (where an add-on's film was left is not kept), StreamChoice (the first stream that opens is played), ShelfPan (a shelf turns by its arrows
 // alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read),
@@ -14,6 +15,7 @@
 #include "Photon/AddOns.h"
 #include "Photon/Catalogues.h"
 #include "Photon/FindStreams.h"
+#include "Photon/Search.h"
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/HostingView.h>
@@ -65,8 +67,11 @@ public:
 
     bool Pointer(Glassier::Runtime::PointerPhase phase, const Glassier::Platform::PointerEvent& event);
     void Scroll(const Glassier::Platform::ScrollEvent& event);
-    // Escape and Backspace go back from a title's page; Return plays it.
-    bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase);
+    // Escape and Backspace go back from a title's page; Return plays it. Control and F search.
+    bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers);
+    // Typed: the search's, on its page.
+    void Text(const std::string& utf8);
+    bool OverText(Glassier::Point point) const;
     bool Moving() const;
     std::optional<double> Wake() const;
 
@@ -74,6 +79,7 @@ private:
     void Deliver();
     void DeliverAddOns();
     void PlayTold(const std::string& video);
+    void Find();   // the add-ons asked for the words
 
     std::filesystem::path assets_;
     Actions actions_;
@@ -87,6 +93,7 @@ private:
     std::unique_ptr<Stills> stills_;   // last: their threads ask for frames
     std::array<std::unique_ptr<Stills>, 4> fetched_;   // the pictures that have to be fetched, some at a time
     Photon::Catalogues catalogues_;
+    Photon::Search search_;
     Folders folders_;
 };
 

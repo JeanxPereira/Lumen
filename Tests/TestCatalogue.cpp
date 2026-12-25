@@ -179,3 +179,22 @@ TEST_CASE("artwork: pictures by the film's name, and plain names only in a folde
     CHECK(titles[3].poster.empty());
     fs::remove_all(root);
 }
+
+TEST_CASE("search: the person's titles by the words of their names") {
+    std::vector<Title> titles;
+    for (const char* name : {"A Cidade Invisível", "Ação Total", "Cidade de Deus", "Ocean's Eleven", "Spider-Man", "The Man from Earth"}) titles.push_back({Title::Kind::Film, name, name, 0, {}});
+    const auto found = [&](const char* words) {
+        std::string names;
+        for (const Title* title : FindTitles(titles, words)) names += (names.empty() ? "" : "|") + title->name;
+        return names;
+    };
+    CHECK(found("cid") == "Cidade de Deus|A Cidade Invisível");
+    CHECK(found("deus CIDADE") == "Cidade de Deus");
+    CHECK(found("acao") == "Ação Total");
+    CHECK(found("INVISÍVEL") == "A Cidade Invisível");
+    CHECK(found("man") == "Spider-Man|The Man from Earth");
+    CHECK(found("spiderman") == "Spider-Man");
+    CHECK(found("oceans") == "Ocean's Eleven");
+    CHECK(found("idade").empty());
+    CHECK(found(" - ").empty());
+}

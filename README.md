@@ -45,6 +45,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   read ahead of the playing, waits when the network is late, and pauses with the reason when it is lost; Play tries again. Torrents are not
   played, and where such a film was left is not kept yet.
   What they list follows the folders' shelves in the library, and their answers and pictures are kept in `%LOCALAPPDATA%\Glassier\Lumen\Answers`.
+  Search (Ctrl+F in the library) looks through the folders by name and asks every add-on that can be searched for the words typed, once they
+  stand for a moment; it shows the first page each one gives.
   While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's

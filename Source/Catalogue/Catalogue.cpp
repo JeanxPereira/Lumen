@@ -56,6 +56,46 @@ std::vector<Title> Gather(const std::vector<Found>& files, int latestYear) {
     return titles;
 }
 
+namespace {
+
+// The words of a name, lower case and without the accents of Latin-1.
+std::vector<std::string> PlainWords(std::string_view text) {
+    // From U+00C0, by 32: a capital and its small letter have the same.
+    constexpr std::string_view kPlain = "aaaaaaaceeeeiiiidnooooo ouuuuypy";
+    std::vector<std::string> words(1);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (static_cast<unsigned char>(c) == 0xC3 && i + 1 < text.size()) c = kPlain[static_cast<unsigned char>(text[++i]) & 0x1F];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || static_cast<unsigned char>(c) >= 0x80) words.back() += c;
+        else if (c != '\'' && !words.back().empty()) words.emplace_back();
+    }
+    if (words.back().empty()) words.pop_back();
+    return words;
+}
+
+std::string Joined(const std::vector<std::string>& words) {
+    std::string all;
+    for (const std::string& word : words) all += word;
+    return all;
+}
+
+} // namespace
+
+std::vector<const Title*> FindTitles(const std::vector<Title>& titles, std::string_view words) {
+    const std::vector<std::string> asked = PlainWords(words);
+    if (asked.empty()) return {};
+    const std::string whole = Joined(asked);
+    std::vector<const Title*> first, rest;
+    for (const Title& title : titles) {
+        const std::vector<std::string> name = PlainWords(title.name);
+        if (Joined(name).starts_with(whole)) first.push_back(&title);
+        else if (std::ranges::all_of(asked, [&](const std::string& word) { return std::ranges::any_of(name, [&](const std::string& each) { return each.starts_with(word); }); })) rest.push_back(&title);
+    }
+    first.insert(first.end(), rest.begin(), rest.end());
+    return first;
+}
+
 std::vector<Found> FindFilms(const std::filesystem::path& root, std::stop_token stop) {
     namespace fs = std::filesystem;
     std::vector<Found> films;

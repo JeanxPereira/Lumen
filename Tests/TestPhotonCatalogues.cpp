@@ -2,6 +2,7 @@
 #include "Catalogue/Told.h"
 #include "Photon/Catalogues.h"
 #include "Photon/Kept.h"
+#include "Photon/Search.h"
 
 #include <doctest/doctest.h>
 
@@ -188,6 +189,40 @@ TEST_CASE("catalogues: titles are completed, and shown at once when nothing answ
     });
     CHECK(first > 0s);
     CHECK(first < 1s);
+}
+
+TEST_CASE("search: every add-on that can is asked, each title is there once, and one that fails is named") {
+    Photon::Search search([] {});
+    search.Ask({At("/fault/server"), At(""), At("/settings/other")}, "bunny", 0ms);
+    CHECK(search.Asking());
+    REQUIRE(Wait([&] { return !search.Asking(); }));
+    REQUIRE(search.Read().size() == 1);
+    REQUIRE(search.Read()[0]->metas.size() == 1);
+    CHECK(search.Read()[0]->metas[0].name == "Big Buck Bunny");
+    CHECK(search.Silent() == std::vector<std::string>{"Lumen Test Addon"});
+    search.Ask({At("")}, "nothing has this name", 0ms);
+    CHECK(search.Read().size() == 1);   // until it is known
+    REQUIRE(Wait([&] { return !search.Asking(); }));
+    CHECK(search.Read().empty());
+    CHECK(search.Silent().empty());
+}
+
+TEST_CASE("search: the letters on the way to the words are not sent, and none ends it") {
+    const auto log = [] {
+        std::string text;
+        REQUIRE_FALSE(Photon::Fetch(Server() + "/log", {}, &text));
+        return text;
+    };
+    const Photon::Addon addOn = At("/settings/typed");
+    Photon::Search search([] {});
+    for (const char* words : {"c", "cl", "cli", "clip"}) search.Ask({addOn}, words, 200ms);
+    REQUIRE(Wait([&] { return !search.Asking(); }));
+    CHECK(search.Read().size() == 1);
+    CHECK(log().contains("/settings/typed/catalog/movie/find/search=clip.json"));
+    CHECK_FALSE(log().contains("/settings/typed/catalog/movie/find/search=cli.json"));
+    search.Ask({addOn}, "", 0ms);
+    CHECK_FALSE(search.Asking());
+    CHECK(search.Read().empty());
 }
 
 TEST_SUITE_END();

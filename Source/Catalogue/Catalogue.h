@@ -7,6 +7,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Lumen {
@@ -45,6 +46,10 @@ struct Found {
 
 // The titles of the files, by name; one title may have files in several folders.
 std::vector<Title> Gather(const std::vector<Found>& files, int latestYear);
+
+// The titles whose names have a word beginning with each of these, or begin with them whatever is between; accents and case aside. Those that
+// begin with them come first, else they stay in order.
+std::vector<const Title*> FindTitles(const std::vector<Title>& titles, std::string_view words);
 
 // The film files under a folder; samples and trailers are not films. What cannot be read is passed over.
 std::vector<Found> FindFilms(const std::filesystem::path& root, std::stop_token stop);
