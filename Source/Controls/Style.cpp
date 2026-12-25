@@ -1,8 +1,10 @@
 #include "Controls/Style.h"
 
 #include <Glassier/Asset/Locations.h>
+#include <Glassier/Window/Metrics.h>
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace Lumen {
@@ -26,6 +28,14 @@ bool Style::Prepare(Platform::WindowRenderer& renderer, std::string* error) {
 }
 
 void Style::Release() { layers_.reset(), measure_.reset(); }
+
+Rect Style::WindowButtons() const {
+    constexpr double kAround = 6.0;
+    if (Top() <= 0.0) return {};
+    const std::array<Rect, 3> frames = Window::TrafficLightFrames({});
+    const double left = frames.front().x - kAround, top = frames.front().y - kAround;
+    return {left, top, frames.back().x + frames.back().width + kAround - left, frames.front().height + 2.0 * kAround};
+}
 
 double Style::Played() const {
     const double duration = media_->Duration();

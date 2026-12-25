@@ -62,6 +62,7 @@ void AvControls::Hold() {
 // Where the controls are for the pointer; none while they are hidden.
 void AvControls::Place() {
     if (visibility_.Shown()) {
+        targets_.Add(Glass, WindowButtons());
         if (layout_.displayModeShown) targets_.Add(FullScreenButton, layout_.displayMode);
         if (layout_.volumeShown) {
             targets_.Add(Glass, layout_.volume);

@@ -27,6 +27,7 @@ public:
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers) override;
     bool Moving() const override;
     bool Shown() const override { return visibility_.Shown(); }
+    double Reveal() const override { return shown_.Value(Now()); }
     std::optional<double> Wake() const override;
     std::optional<Pointed> OnTimeline() const override;
     void Hold() override;

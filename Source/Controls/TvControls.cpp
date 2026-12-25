@@ -64,6 +64,7 @@ void TvControls::HoldScrub() {
 // Where the controls are for the pointer; none while they are hidden.
 void TvControls::Place() {
     if (visibility_.Shown()) {
+        targets_.Add(Upper, WindowButtons());
         targets_.Add(FullScreenItem, layout_.displayMode, true);
         targets_.Add(Upper, layout_.volume);
         targets_.Add(Mute, layout_.volumeSymbol);

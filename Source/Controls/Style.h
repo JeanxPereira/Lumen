@@ -54,6 +54,8 @@ public:
     virtual double CaptionInset() const { return 0.0; }
     // Whether the controls are there now.
     virtual bool Shown() const = 0;
+    // How much of them is, 0 to 1, while they come and go; the window's own buttons go with them.
+    virtual double Reveal() const = 0;
     // Where the pointer is on the timeline, or the knob it holds: over the bar, and the part of the film there, 0 to 1.
     struct Pointed {
         Glassier::Point at;
@@ -75,6 +77,8 @@ protected:
     // The played part, 0 to 1.
     double Played() const;
     bool FullScreen() const { return host_ != nullptr && host_->IsFullScreen(); }
+    // The window's own buttons, where the pointer rests as on a control; empty in full screen, where they come with their bar.
+    Glassier::Rect WindowButtons() const;
     double Top() const { return FullScreen() ? 0.0 : titleBar_; }
 
     std::shared_ptr<Media> media_;
