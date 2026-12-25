@@ -4,6 +4,7 @@
 // the same window; the library keeps where each was left. Without a film it shows the start screen (Start/StartScreen.h).
 #include "Controls/Menus.h"
 #include "Library.h"
+#include "Catalogue/CatalogueScreen.h"
 #include "Showing.h"
 #include "Start/StartScreen.h"
 
@@ -52,6 +53,8 @@ public:
     void Change(const std::filesystem::path& film);
     // The film put away and the start screen shown, at the next frame.
     void Leave();
+    // The catalogue or the start screen, where no film is.
+    void Browse(bool catalogue);
     // The film's place and tracks kept now.
     void Remember();
 
@@ -79,6 +82,11 @@ private:
     // The film that waits, if one does, or the start screen, in the place of what is under `parent`.
     void TakeNext(Glassier::Render::Layer& parent);
     void Choose();
+    void ChooseFolder();
+    // The person's folders changed, from any thread.
+    void ReadFolders();
+    // The films played given to what is shown without one.
+    void ShowFilms();
     std::vector<Glassier::Components::MenuItem> RecentItems();
     bool Draw(Glassier::Platform::WindowRenderer& renderer, Glassier::Render::Layer& parent, Glassier::Size body, double scale, std::string* error);
     bool DrawFilm(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
@@ -115,7 +123,9 @@ private:
     Glassier::Platform::PressPhases phases_;
     mutable std::mutex mutex_;
     Glassier::Platform::WindowHost* host_ = nullptr;
-    StartScreen start_;                           // last: its thread asks for frames
+    bool browsing_ = false;                       // without a film: the catalogue, not the start screen
+    StartScreen start_;                           // last, both: their threads ask for frames
+    CatalogueScreen catalogue_;
 };
 
 } // namespace Lumen

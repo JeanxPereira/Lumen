@@ -9,7 +9,9 @@
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/GroupedForm.h>
 #include <Glassier/Components/LayerParts.h>
+#include <Glassier/Components/PushButton.h>
 #include <Glassier/Components/SegmentedControl.h>
+#include <Glassier/Components/Text.h>
 #include <Glassier/Platform/FileChooser.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
@@ -27,12 +29,20 @@ using namespace Glassier;
 namespace {
 
 // What the dialog offers and a drop is taken for: the containers people keep films and sounds in, of those FFmpeg reads.
+// A folder's path in a row's room: the drive and the last name when it is long.
+std::string ShortPath(const std::string& folder) {
+    constexpr std::size_t kRoom = 36;
+    const std::filesystem::path path = PathOf(folder);
+    const std::filesystem::path name = path.has_filename() ? path.filename() : path.parent_path().filename();
+    return folder.size() <= kRoom ? folder : PathText(path.root_path() / PathOf("\xE2\x80\xA6") / name);
+}
+
 // The settings window's Player pane: the controls' style, AVKit's or the TV app's, and what is shown without a film. The player's
 // window's thread reads them.
 struct PlayerPane {
     std::shared_ptr<std::atomic<bool>> tv;
-    std::function<void()> changed;
-    Runtime::State<int> style = 0, startLayout = 0;
+    std::function<void()> changed, foldersChanged;
+    Runtime::State<int> style = 0, startLayout = 0, folders = 0;
     Runtime::Element body() {
         using namespace Components;
         const auto choose = [tv = tv, changed = changed, style = style](int index) mutable {
@@ -45,8 +55,20 @@ struct PlayerPane {
             startLayout.Set(index);
             if (changed) changed();
         };
+        (void)*folders;
+        std::vector<FormRowSpec> kept;
+        for (const std::string& folder : KeptFolders())
+            kept.push_back(FormRow(ShortPath(folder), PushButton("Remove", [folder, foldersChanged = foldersChanged, folders = folders] {
+                std::vector<std::string> left = KeptFolders();
+                std::erase(left, folder);
+                KeepFolders(left);
+                folders.Set(*folders + 1);
+                if (foldersChanged) foldersChanged();
+            })));
+        if (kept.empty()) kept.push_back(FormRow("Add one in the Library", Components::Text("None", 13.0, HierarchicalLevel::Secondary)));
         return GroupedFormView({FormSection(std::nullopt, {FormRow("Controls", SegmentedControl({"AVKit", "TV"}, *tv ? 1 : 0, choose)),
-                                                           FormRow("Start Screen", SegmentedControl({"Stage", "Shelf", "Light"}, static_cast<int>(ChosenStartLayout()), start))})});
+                                                           FormRow("Start Screen", SegmentedControl({"Stage", "Shelf", "Light"}, static_cast<int>(ChosenStartLayout()), start))}),
+                                FormSection("Library Folders", std::move(kept))});
     }
     bool operator==(const PlayerPane& other) const { return tv == other.tv; }
 };
@@ -61,6 +83,7 @@ struct Player::Inbox {
     std::shared_ptr<Media> media;  // the film that waits
     std::filesystem::path file;
     bool leaving = false;          // the start screen is asked for
+    bool folders = false;          // the person's folders changed
 };
 
 std::filesystem::path FindAssets() {
@@ -89,12 +112,17 @@ std::unique_ptr<Player> Player::Open(const std::filesystem::path& film, const st
 std::unique_ptr<Player> Player::Start(const std::filesystem::path& assets, bool remembers) {
     std::unique_ptr<Player> player(new Player(assets, remembers));
     player->device_ = StartWindowDevice();
-    if (remembers) player->start_.Show(player->library_.Films());
+    player->ShowFilms();
     return player;
 }
 
 Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move(assets)), remembers_(remembers), inbox_(std::make_shared<Inbox>()), menus_(std::make_shared<Menus>(assets_)),
-      start_(assets_, {[this](const std::filesystem::path& film) { Change(film); }, [this] { Choose(); }, [this] { Redraw(); }}) {
+      start_(assets_, {[this](const std::filesystem::path& film) { Change(film); }, [this] { Choose(); }, [this] { Browse(true); }, [this] { Redraw(); }}),
+      catalogue_(assets_, {[this](const std::filesystem::path& film, bool fromStart) {
+                               if (std::optional<Seen> seen = fromStart ? library_.Find(PathText(film)) : std::nullopt) seen->position = 0.0, library_.Remember(std::move(*seen));
+                               Change(film);
+                           },
+                           [this] { ChooseFolder(); }, [this](Components::MenuRequest request) { menus_->Ask(std::move(request)); }, [this] { Redraw(); }}) {
     inbox_->player = this;
     stage_->FollowSaved();
     // The settings window: System Settings' Appearance pane (the appearance and the Liquid Glass) and the player's own.
@@ -104,7 +132,7 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
     App::SidebarPane own;
     own.title = "Player", own.symbol = "play.rectangle";
     own.enclosureLight = {0.0f, 122 / 255.0f, 1.0f, 1.0f}, own.enclosureDark = {10 / 255.0f, 132 / 255.0f, 1.0f, 1.0f};
-    own.detail = [this] { return Runtime::Element(PlayerPane{tvStyle_, [this] { Redraw(); }}); };
+    own.detail = [this] { return Runtime::Element(PlayerPane{tvStyle_, [this] { Redraw(); }, [this] { ReadFolders(); }}); };
     panes.push_back(std::move(own));
     settings_ = std::make_unique<App::SettingsWindow>(assets_, stage_, std::move(panes));
 }
@@ -182,15 +210,58 @@ void Player::TakeNext(Render::Layer& parent) {
     }
     Components::ArrangeSublayers(parent, {});
     if (showing_) showing_->Release();
-    else start_.Release();
+    else start_.Release(), catalogue_.Release();
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         std::swap(showing_, next);
     }
     next.reset(), phases_ = {};
     if (showing_) Remember();   // it is the last film played from now on
-    else if (remembers_) start_.Show(library_.Films());
+    else ShowFilms();
     if (host_ != nullptr && !host_->IsFullScreen() && !host_->IsZoomed()) host_->ResizeBody(Body());
+}
+
+void Player::ShowFilms() {
+    constexpr std::size_t kStart = 50;   // what the start screen offers
+    std::vector<Seen> films = remembers_ ? library_.Films() : std::vector<Seen>();
+    if (!browsing_ && films.size() > kStart) films.resize(kStart);
+    if (browsing_) catalogue_.Show(films);
+    else start_.Show(films);
+}
+
+void Player::Browse(bool catalogue) {
+    if (browsing_ == catalogue) return;
+    if (browsing_) catalogue_.Release();
+    else start_.Release();
+    browsing_ = catalogue;
+    if (browsing_) catalogue_.Read();
+    ShowFilms(), Redraw();
+}
+
+void Player::ReadFolders() {
+    {
+        const std::lock_guard<std::mutex> lock(inbox_->mutex);
+        inbox_->folders = true;
+    }
+    Redraw();
+}
+
+void Player::ChooseFolder() {
+    {
+        const std::lock_guard<std::mutex> lock(inbox_->mutex);
+        if (std::exchange(inbox_->choosing, true)) return;
+    }
+    std::thread([inbox = inbox_] {
+        std::string error;
+        const std::optional<std::filesystem::path> folder = Platform::ChooseFolder(&error);
+        if (folder) KeepFolders(WithFolder(KeptFolders(), PathText(*folder)));
+        else if (!error.empty()) App::ReportFailure("Lumen", error);
+        const std::lock_guard<std::mutex> lock(inbox->mutex);
+        inbox->choosing = false;
+        if (!folder || inbox->player == nullptr) return;
+        inbox->folders = true;
+        inbox->player->Redraw();
+    }).detach();
 }
 
 void Player::Choose() {
@@ -226,8 +297,8 @@ App::WindowContent Player::Content() {
     };
     content.pointer = [this](const Platform::PointerEvent& event) { return Pointer(event); };
     content.key = [this](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) { return Key(key, phase, modifiers); };
-    content.moving = [this] { return (showing_ ? Controls().Moving() : start_.Moving()) || menus_->Moving(); };
-    content.wake = [this] { return showing_ ? Controls().Wake() : start_.Wake(); };
+    content.moving = [this] { return (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving(); };
+    content.wake = [this] { return showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
     content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
     content.released = [this] { Release(); };
@@ -252,6 +323,15 @@ bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Siz
 }
 
 bool Player::DrawStart(const Stage& stage, std::vector<Render::Layer*>& order, std::string* error) {
+    if (browsing_) {
+        bool changed = false;
+        {
+            const std::lock_guard<std::mutex> lock(inbox_->mutex);
+            changed = std::exchange(inbox_->folders, false);
+        }
+        if (changed) catalogue_.Read();
+        return catalogue_.Update(stage, order, error);
+    }
     Render::Layer* const start = start_.Update(stage, ChosenStartLayout(), error);
     if (start != nullptr) order.push_back(start);
     return start != nullptr;
@@ -294,7 +374,7 @@ Render::Layer* Player::DrawDrop(Platform::WindowRenderer& renderer, Size body, d
 }
 
 void Player::Release() {
-    menus_->Release(), start_.Release();
+    menus_->Release(), start_.Release(), catalogue_.Release();
     if (showing_) showing_->Release();
     if (drop_) drop_->Release();
     drop_.reset();
@@ -311,13 +391,16 @@ bool Player::Pointer(const Platform::PointerEvent& event) {
         return true;
     }
     if (showing_) Controls().Pointer(phase, event.position);
+    else if (browsing_) catalogue_.Pointer(phase, event);
     else start_.Pointer(phase, event);
     if (menus_->InWindows()) phases_ = {};
     return true;
 }
 
 void Player::Scroll(const Platform::ScrollEvent& event) {
-    if (!showing_ && !menus_->Open()) start_.Scroll(event);
+    if (showing_ || menus_->Open()) return;
+    if (browsing_) catalogue_.Scroll(event);
+    else start_.Scroll(event);
 }
 
 bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& files) {
@@ -344,7 +427,7 @@ bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifier
         if (down) Choose();
         return true;
     }
-    return showing_ ? Controls().Key(key, phase, modifiers) : start_.Key(key, phase);
+    return showing_ ? Controls().Key(key, phase, modifiers) : browsing_ ? catalogue_.Key(key, phase) : start_.Key(key, phase);
 }
 
 void Player::OpenMenu(Point at, bool pressed) {
@@ -390,6 +473,7 @@ void Player::OpenMenu(Point at, bool pressed) {
         recent.submenu = std::move(films);
         items.push_back(std::move(recent));
     }
+    if (!showing_) items.push_back(item(browsing_ ? "Start Screen" : "Library", browsing_ ? "play.rectangle" : "books.vertical", [this] { Browse(!browsing_); }));
     if (showing_) {
         items.push_back(item("Close Film", "xmark", [this] { Leave(); }));
         items.push_back(MenuItem::Separator());
@@ -423,7 +507,7 @@ std::vector<Components::MenuItem> Player::RecentItems() {
     MenuItem clear;
     clear.title = "Clear Menu", clear.action = [this] {
         library_.Clear();
-        if (!showing_) start_.Show({}), Redraw();
+        if (!showing_) ShowFilms(), Redraw();
     };
     items.push_back(std::move(clear));
     return items;
@@ -474,7 +558,7 @@ int Player::Run(App::WindowOptions options, App::WindowContent content, std::str
     options.stage = stage_, options.backdrop = false;
     options.hosted = [this](Platform::WindowHost* host) { SetHost(host); };
     titleBar_ = Window::TitleBarHeightOf(options.toolbar);
-    start_.SetTitleBar(titleBar_);
+    start_.SetTitleBar(titleBar_), catalogue_.SetTitleBar(titleBar_);
     if (showing_)
         for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
     std::atomic<bool> stop{false};

@@ -29,6 +29,7 @@ public:
     struct Actions {
         std::function<void(const std::filesystem::path&)> open;   // a film chosen
         std::function<void()> choose;                             // the open dialog
+        std::function<void()> library;                            // the catalogue
         std::function<void()> redraw;                             // a frame wanted, from any thread
     };
     StartScreen(std::filesystem::path assets, Actions actions);

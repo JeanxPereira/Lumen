@@ -1,11 +1,11 @@
 #include "Catalogue/Folders.h"
 
+#include "Catalogue/FileName.h"
 #include "Library.h"
 
 #include <Glassier/Platform/Preferences.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
@@ -27,8 +27,6 @@ bool Inside(const std::string& path, const std::string& folder) {
     const std::filesystem::path relative = PathOf(path).lexically_relative(PathOf(folder));
     return !relative.empty() && *relative.begin() != "..";
 }
-
-int ThisYear() { return static_cast<int>(std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())).year()); }
 
 } // namespace
 
@@ -93,7 +91,7 @@ void Folders::Run(std::stop_token stop) {
             std::vector<Found> more = FindFilms(PathOf(folder), stop);
             found.insert(found.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
         }
-        auto titles = std::make_shared<const std::vector<Title>>(Gather(found, ThisYear() + 1));
+        auto titles = std::make_shared<const std::vector<Title>>(Gather(found, LatestYear()));
         if (stop.stop_requested()) return;
         {
             const std::lock_guard<std::mutex> lock(mutex_);

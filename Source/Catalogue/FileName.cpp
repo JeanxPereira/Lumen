@@ -1,5 +1,6 @@
 #include "Catalogue/FileName.h"
 
+#include <chrono>
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
@@ -251,6 +252,8 @@ Naming ReadName(std::string_view path, int latestYear) {
     if (naming.title.empty()) naming.title = stem;
     return naming;
 }
+
+int LatestYear() { return static_cast<int>(std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())).year()) + 1; }
 
 std::string TitleKey(std::string_view title) {
     std::string key;

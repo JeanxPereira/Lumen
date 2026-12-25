@@ -1,5 +1,7 @@
 #include "Showing.h"
 
+#include "Catalogue/FileName.h"
+
 #include "Media/ChapterPictures.h"
 
 #include <Glassier/Components/TvPlayerControls.h>
@@ -52,8 +54,11 @@ void Showing::Release() { av.Release(), tv.Release(), captions.Release(), video.
 
 std::string NameOf(const Media& media, const std::filesystem::path& file) {
     if (std::string title = media.Title(); !title.empty()) return title;
-    const std::u8string stem = file.stem().u8string();
-    return {stem.begin(), stem.end()};
+    // As the catalogue reads it; a name that says no title stays as it is.
+    const Naming naming = ReadName(PathText(file.filename()), LatestYear());
+    if (naming.title.empty()) return PathText(file.stem());
+    if (!naming.season) return naming.title;
+    return naming.title + " \xC2\xB7 " + (*naming.season == 0 ? "Special " : "S" + std::to_string(*naming.season) + ", E") + std::to_string(naming.episode);
 }
 
 } // namespace Lumen

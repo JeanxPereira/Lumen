@@ -9,7 +9,7 @@
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
 //   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
 //   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
-//   --start stage|shelf|light: no film, the start screen (it writes that choice); --leave puts the film away for it.
+//   --start stage|shelf|light: no film, the start screen (it writes that choice); --start library: the catalogue; --leave puts the film away for it.
 //   --drag <file> holds a file over the window, --drop <file> lets it go there.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
@@ -134,7 +134,8 @@ int main(int argc, char** argv) {
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
     const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
-    if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
+    if (start == "library") player->Browse(true);
+    else if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
     if (player->HasFilm()) PrepareFilm(arguments, player->Film()), PreparePlayer(arguments, *player);
     else if (arguments.Has("--context")) player->OpenMenu({420.0, 180.0}, false);

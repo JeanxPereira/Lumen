@@ -17,7 +17,7 @@ namespace {
 
 constexpr const char* kDomain = "Lumen";
 constexpr const char* kFilms = "Films";
-constexpr std::size_t kMost = 50;
+constexpr std::size_t kMost = 2000;   // a catalogue tells by them what was seen
 constexpr double kHardlyBegun = 15.0;   // seconds
 
 Value Text(const std::string& text) {

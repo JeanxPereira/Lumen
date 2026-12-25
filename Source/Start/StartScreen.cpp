@@ -34,7 +34,7 @@ struct StartModel {
     double top = 0.0;        // the title bar's height
     std::shared_ptr<Components::ScrollModel> scroll = std::make_shared<Components::ScrollModel>();
     std::function<void(std::size_t)> open, select;
-    std::function<void()> choose;
+    std::function<void()> choose, library;
     std::function<void()> changed;   // the view's: described again
 };
 
@@ -110,10 +110,14 @@ Element OpenButton(const StartModel& model) {
     return C::ActionButton("Open\xE2\x80\xA6", "folder", model.choose).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
 }
 
+Element LibraryButton(const StartModel& model) {
+    return C::ActionButton("Library", "books.vertical", model.library).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
+}
+
 Element Buttons(const StartModel& model) {
     const std::size_t selected = model.selected;
     const bool begun = ResumeAt(model.films[selected].seen) > 0.0;
-    return HStack({.spacing = 12.0}, WhiteButton{begun ? "Continue" : "Play", "play.fill", [open = model.open, selected] { open(selected); }}, OpenButton(model));
+    return HStack({.spacing = 12.0}, WhiteButton{begun ? "Continue" : "Play", "play.fill", [open = model.open, selected] { open(selected); }}, OpenButton(model), LibraryButton(model));
 }
 
 // A film's card: its picture, how much was played, a white edge while the pointer is on it or it is the one chosen.
@@ -207,7 +211,7 @@ Element ShelfBody(const StartModel& model) {
     scrolls.margins = {4.0, kMargin, kMargin, kMargin}, scrolls.model = model.scroll;
     return ZStack({}, {Filled({0.07f, 0.07f, 0.075f, 1.0f}),
                        VStack({Leading, 20.0},
-                              HStack({}, Line("Continue Watching", 28.0, 1.0, true).LayoutPriority(1.0), Spacer(), OpenButton(model).LayoutPriority(2.0)).Padding(Runtime::EdgeInsets{model.top + 16.0, kMargin, 0.0, kMargin}),
+                              HStack({}, Line("Continue Watching", 28.0, 1.0, true).LayoutPriority(1.0), Spacer(), HStack({.spacing = 12.0}, LibraryButton(model), OpenButton(model)).LayoutPriority(2.0)).Padding(Runtime::EdgeInsets{model.top + 16.0, kMargin, 0.0, kMargin}),
                               C::ScrollContainer{scrolls, Runtime::LazyVGrid(std::move(grid), std::move(sections))})})
         .Frame(model.body.width, model.body.height);
 }
@@ -247,7 +251,7 @@ Element LightBody(const StartModel& model) {
 
 Element EmptyBody(const StartModel& model) {
     return ZStack({}, {Filled(kBlack), VStack({Center, 24.0}, VStack({Center, 8.0}, Line("Lumen", 44.0, 1.0, true), Line("Open a film, or drop one here.", 15.0, 0.7)),
-                                              WhiteButton{"Open\xE2\x80\xA6", "folder", model.choose})})
+                                              HStack({.spacing = 12.0}, WhiteButton{"Open\xE2\x80\xA6", "folder", model.choose}, LibraryButton(model)))})
         .Frame(model.body.width, model.body.height);
 }
 
@@ -276,7 +280,7 @@ StartScreen::StartScreen(std::filesystem::path assets, Actions actions)
         if (index < model_->films.size()) actions_.open(PathOf(model_->films[index].seen.path));
     };
     model_->select = [this](std::size_t index) { Select(index); };
-    model_->choose = actions_.choose;
+    model_->choose = actions_.choose, model_->library = actions_.library;
     view_ = std::make_unique<Components::HostingView>(StartView{model_});
 }
 
@@ -318,7 +322,7 @@ void StartScreen::AskStills(Size body, double scale) {
         StartFilm& film = model_->films[i];
         const double at = ResumeAt(film.seen) > 0.0 ? film.seen.position : film.seen.duration * kUnplayed;
         const auto request = [&](int across, bool glow) {
-            return StillRequest{std::to_string(across) + (glow ? "g " : " ") + std::to_string(at) + " " + film.seen.path, PathOf(film.seen.path), at, across, across * 9 / 16, glow};
+            return StillRequest{std::to_string(across) + (glow ? "g " : " ") + std::to_string(at) + " " + film.seen.path, PathOf(film.seen.path), at, across, across * 9 / 16, glow, 0.0};
         };
         if (film.smallKey.empty()) {
             StillRequest small = request(kSmall, false);

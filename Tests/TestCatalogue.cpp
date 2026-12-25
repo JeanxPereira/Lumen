@@ -2,6 +2,7 @@
 #include "Catalogue/Catalogue.h"
 #include "Catalogue/FileName.h"
 #include "Catalogue/Folders.h"
+#include "Catalogue/Shelf.h"
 #include "Library.h"
 
 #include <doctest/doctest.h>
@@ -107,4 +108,27 @@ TEST_CASE("folders: one inside another is read once") {
     CHECK(WithFolder(folders, at("Shows/Dark")) == folders);
     CHECK(WithFolder(folders, at("Shows 2")).size() == 3);
     CHECK(WithFolder(folders, at("Films")) == std::vector<std::string>{at("Shows"), at("Films")});
+}
+
+TEST_CASE("shelf: a page's columns, and the arrows' steps") {
+    CHECK(CardWidth(GridStyle::Wide, 1060.0) == 230.0);
+    CHECK(ColumnsOf(GridStyle::Wide, 999.0) == 3);
+    CHECK(ColumnsOf(GridStyle::Library, 1320.0) == 4);
+    // Ten cards, four at a time: 250 a card, 1000 a page; the end is 2480 - 980.
+    CHECK(ShelfEnd(230.0, 10, 1060.0) == 1500.0);
+    CHECK(TurnShelf(0.0, true, 230.0, 10, 1060.0) == 1000.0);
+    CHECK(TurnShelf(1000.0, true, 230.0, 10, 1060.0) == 1500.0);
+    // From an end that is no multiple, to the multiple the IEEE remainder gives.
+    CHECK(TurnShelf(1250.0, false, 230.0, 9, 1060.0) == 0.0);
+    CHECK(TurnShelf(1000.0, false, 230.0, 10, 1060.0) == 0.0);
+    CHECK(ShelfEnd(230.0, 3, 1060.0) == 0.0);
+}
+
+TEST_CASE("shelf: a show goes on with the episode after the last one seen") {
+    Title show{Title::Kind::Show, "show:a", "A", 0, {{"1", 1, 1, 1, ""}, {"2", 1, 2, 2, ""}, {"3", 2, 1, 1, ""}}};
+    const auto seen = [](const char* path, double position) { return Seen{path, "A", position, 2700.0, 0, std::nullopt, false}; };
+    CHECK(NextVideo(show, {}) == 0);
+    CHECK(NextVideo(show, {seen("x", 0.0), seen("2", 100.0), seen("1", 2700.0)}) == 1);
+    CHECK(NextVideo(show, {seen("2", 2700.0), seen("1", 2700.0)}) == 2);
+    CHECK(NextVideo(show, {seen("3", 2700.0)}) == 0);
 }
