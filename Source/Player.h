@@ -62,6 +62,8 @@ public:
     // The same for a film an add-on lists: the add-ons are asked where it is. `told`: the catalogue, the start screen or the card of
     // the next episode says why when it does not open, else a dialog does.
     void Change(Photon::Wanted film, bool told = true);
+    // And for a magnet link: a dialog says why when it does not open.
+    void OpenLink(std::string magnet);
     // What is being opened is no longer wanted.
     void GiveUp();
     // The film put away and the start screen shown, at the next frame.

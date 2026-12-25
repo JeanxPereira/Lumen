@@ -1003,7 +1003,7 @@ Element VersionsPage(const Model& model) {
         page.push_back(Runtime::LazyVStack({.alignment = Leading, .spacing = kApart}, std::move(sections)));
     }
     std::string left = list.silent.empty() ? std::string() : Joined(list.silent, ", ") + " did not answer.";
-    if (count > 0 && list.torrents > 0) left += (left.empty() ? "" : " ") + Number(list.torrents, "torrent is", "torrents are") + " left out: Lumen does not play them.";
+    if (count > 0 && list.torrents > 0) left += (left.empty() ? "" : " ") + Number(list.torrents, "torrent is", "torrents are") + " left out: Settings, Add-ons turns them on.";
     if (!left.empty()) page.push_back(C::TextBlock(Words(left, 13.0, White(kSecondary)), {.widest = width}).Padding(Runtime::EdgeInsets{16.0, 0.0, 0.0, 0.0}));
     return VStack({Leading, 4.0}, std::move(page)).Padding(Runtime::EdgeInsets{model->top + 16.0, kSidebar + kPageMargin, kPageMargin, kPageMargin});
 }

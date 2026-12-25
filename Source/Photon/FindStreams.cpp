@@ -52,7 +52,7 @@ std::string WhyNone(const std::vector<std::optional<StreamsAnswer>>& answers, bo
         answered = answered || !each->failure || each->failure.fault == Fault::NotFound;
         for (const Stream& stream : each->streams) offered = true, torrents = torrents || stream.kind == Stream::Kind::Torrent;
     }
-    return torrents   ? "Your add-ons only have it as a torrent, which Lumen does not play."
+    return torrents   ? "Your add-ons only have it as a torrent. Settings, Add-ons turns them on."
            : offered  ? "Your add-ons only have it on another site or app."
            : answered ? "None of your add-ons has it."
                       : "Your add-ons did not answer.";
@@ -114,6 +114,10 @@ std::string InWords(const Failure& failure) {
     case Fault::Server: return "The server has a problem of its own.";
     case Fault::TooLarge:
     case Fault::Unreadable: return "What the server sent is not a film.";
+    case Fault::Unshared: return "No one who shares it answered in time.";
+    case Fault::NoFilm: return "There is no film in this torrent.";
+    case Fault::TorrentsOff: return "Torrents are off. Settings, Add-ons turns them on.";
+    case Fault::Disk: return "The disk is full or cannot be written to.";
     case Fault::Network: break;
     }
     return "The connection to the server was lost or refused.";

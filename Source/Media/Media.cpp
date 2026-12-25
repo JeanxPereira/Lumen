@@ -91,6 +91,9 @@ public:
             Photon::Failure failure;
             std::unique_ptr<Photon::RemoteFilm> film = Photon::RemoteFilm::Open(place.address, std::move(stop), &failure);
             if (!film) return Fail(error, Photon::InWords(failure));
+            const std::string file = film->Name();
+            const std::u8string called = std::filesystem::path(std::u8string(file.begin(), file.end())).stem().u8string();
+            title_.assign(called.begin(), called.end());
             ahead_ = std::make_unique<Photon::FilmAhead>(std::move(film));
             file_ = ahead_->Format();
         } else {

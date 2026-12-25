@@ -7,6 +7,7 @@
 #include "Pace.h"
 #include "Photon/AddOnsPane.h"
 #include "Photon/Kept.h"
+#include "Photon/Torrents.h"
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/GroupedForm.h>
@@ -14,6 +15,7 @@
 #include <Glassier/Components/PushButton.h>
 #include <Glassier/Components/SegmentedControl.h>
 #include <Glassier/Components/Text.h>
+#include <Glassier/Platform/Clipboard.h>
 #include <Glassier/Platform/FileChooser.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
@@ -101,9 +103,23 @@ std::filesystem::path FindAssets() {
     return found;
 }
 
+namespace {
+
+// The magnet link on the clipboard, if that is what is there.
+std::string CopiedMagnet() {
+    std::string text = Platform::ClipboardText();
+    const std::size_t from = text.find_first_not_of(" \t\r\n");
+    if (from == std::string::npos || !Photon::IsMagnet(std::string_view(text).substr(from))) return {};
+    return text.substr(from, text.find_first_of(" \t\r\n", from) - from);
+}
+
+} // namespace
+
 std::optional<std::filesystem::path> ChooseFilm() {
     std::string error;
-    const std::optional<std::filesystem::path> film = Platform::ChooseFile("Films", PlayableExtensions(), &error);
+    std::vector<std::string> extensions = PlayableExtensions();
+    extensions.emplace_back("torrent");
+    const std::optional<std::filesystem::path> film = Platform::ChooseFile("Films", extensions, &error);
     if (!film && !error.empty()) App::ReportFailure("Lumen", error);
     return film;
 }
@@ -139,7 +155,8 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
                            [this](Photon::Wanted film) { Change(std::move(film)); }, [this] { GiveUp(); }, [this] { ChooseFolder(); }, [this](Components::MenuRequest request) { menus_->Ask(std::move(request)); },
                            [this] { addOns_->Turn(std::string(Photon::kCinemeta), true); }, [this] { Redraw(); }}) {
     inbox_->player = this;
-    if (const std::filesystem::path data = App::DataFolder(); !data.empty()) Photon::KeepIn(data / "Lumen" / "Answers");
+    if (const std::filesystem::path data = App::DataFolder(); !data.empty()) Photon::KeepIn(data / "Lumen" / "Answers"), Photon::KeepTorrentsIn({.folder = data / "Lumen" / "Torrents"});
+    Photon::ReadTorrentsChoice();
     stage_->FollowSaved();
     // The settings window: System Settings' Appearance pane (the appearance and the Liquid Glass) and the player's own.
     std::vector<App::SidebarPane> panes;
@@ -153,7 +170,7 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
     App::SidebarPane addOns;
     addOns.title = "Add-ons", addOns.symbol = "puzzlepiece.extension.fill";
     addOns.enclosureLight = {88 / 255.0f, 86 / 255.0f, 214 / 255.0f, 1.0f}, addOns.enclosureDark = {94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 1.0f};
-    addOns.detail = [this] { return Runtime::Element(Photon::AddOnsPane{addOns_.get()}); };
+    addOns.detail = [this] { return Runtime::Element(Photon::AddOnsPane{addOns_.get(), [this] { settings_->Refresh(); }}); };
     panes.push_back(std::move(addOns));
     settings_ = std::make_unique<App::SettingsWindow>(assets_, stage_, std::move(panes));
 }
@@ -200,8 +217,20 @@ void Player::OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem
     OpenNext(inbox, [film](std::stop_token stop, Place* place, std::string* why) -> std::shared_ptr<Media> {
         place->file = film;
         if (std::error_code failed; !std::filesystem::exists(film, failed)) return *why = "The file is no longer there.", nullptr;
+        if (Photon::IsTorrentFile(film)) {
+            const std::string magnet = Photon::MagnetOf(film, why);
+            if (magnet.empty()) return nullptr;
+            *place = {.address = {magnet, {}}};
+        }
         return Media::Open(*place, std::move(stop), why);
     }, told);
+}
+
+void Player::OpenLink(std::string magnet) {
+    OpenNext(inbox_, [magnet = std::move(magnet)](std::stop_token stop, Place* place, std::string* why) {
+        *place = {.address = {magnet, {}}};
+        return Media::Open(*place, std::move(stop), why);
+    }, false);
 }
 
 void Player::Change(Photon::Wanted film, bool told) {
@@ -212,7 +241,7 @@ void Player::Change(Photon::Wanted film, bool told) {
         *why = found.why;
         for (std::size_t i = 0; i < found.streams.size() && i < kTried && !stop.stop_requested(); ++i) {
             const Photon::Stream& stream = found.streams[i];
-            *place = {{}, {stream.address, stream.requestHeaders}, film.film.Words(), film.film, stream, film.fromStart};
+            *place = {{}, Photon::AddressOf(stream), film.film.Words(), film.film, stream, film.fromStart};
             place->film->file = Photon::FileOf(stream), place->film->group = stream.bingeGroup;
             std::string refused;
             if (std::shared_ptr<Media> media = Media::Open(*place, stop, &refused)) return media;
@@ -530,7 +559,7 @@ void Player::Scroll(const Platform::ScrollEvent& event) {
 }
 
 bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& files) {
-    const auto film = std::ranges::find_if(files, [](const std::string& file) { return KindOf(PathOf(file)) != MediaKind::None; });
+    const auto film = std::ranges::find_if(files, [](const std::string& file) { return KindOf(PathOf(file)) != MediaKind::None || Photon::IsTorrentFile(PathOf(file)); });
     const bool taken = film != files.end();
     dropping_ = taken && (phase == Platform::DropPhase::Enter || phase == Platform::DropPhase::Over);
     if (taken && phase == Platform::DropPhase::Drop) Change(PathOf(*film));
@@ -554,6 +583,8 @@ bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifier
         if (down) Choose();
         return true;
     }
+    if (key == Runtime::Key::V && modifiers.control && down)
+        if (std::string copied = CopiedMagnet(); !copied.empty()) return OpenLink(std::move(copied)), true;
     if (showing_ && (showing_->next->Key(key, phase) || showing_->skip->Key(key, phase))) return true;
     return showing_ ? Controls().Key(key, phase, modifiers) : browsing_ ? catalogue_.Key(key, phase, modifiers) : start_.Key(key, phase);
 }
@@ -600,6 +631,11 @@ void Player::OpenMenu(Point at, bool pressed) {
     MenuItem open = item("Open\xE2\x80\xA6", "folder", [this] { Choose(); });
     open.keyEquivalent = "Ctrl+O";
     items.push_back(std::move(open));
+    if (std::string copied = CopiedMagnet(); !copied.empty()) {
+        MenuItem link = item("Open Copied Magnet Link", "link", [this, copied] { OpenLink(copied); });
+        link.keyEquivalent = "Ctrl+V";
+        items.push_back(std::move(link));
+    }
     if (std::vector<MenuItem> films = RecentItems(); !films.empty()) {
         MenuItem recent = item("Open Recent", "clock", {});
         recent.submenu = std::move(films);

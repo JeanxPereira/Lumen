@@ -2,6 +2,7 @@
 
 #include "Media/FrameLight.h"
 #include "Media/Subtitles.h"
+#include "Photon/Torrents.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -28,6 +29,8 @@ std::unique_ptr<StillReader> StillReader::Open(const std::filesystem::path& file
 }
 
 std::unique_ptr<StillReader> StillReader::Open(const Photon::FilmAddress& film, std::stop_token cancel, const std::atomic<bool>& stop) {
+    // A torrent's pictures would each take pieces from the playing.
+    if (Photon::IsMagnet(film.url)) return nullptr;
     std::unique_ptr<StillReader> reader(new StillReader(stop));
     Photon::Failure failure;
     using std::chrono::milliseconds;

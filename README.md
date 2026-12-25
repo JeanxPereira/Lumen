@@ -27,7 +27,8 @@ at any resolution, and with `--ico` the program's `Icon/Lumen.ico` (NumPy, Pillo
 `ctest --preset windows-release` runs the tests; those of the add-ons over the network need Node, and `-LE internet` leaves out what asks
 servers that are not the test's own. The key in `Tests/TestAddon` is of a certificate made to be refused: it protects nothing.
 
-On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.
+On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's. There
+too is libtorrent, from its pinned sources with Boost's headers (`CMake/Torrent.cmake`), and on Linux the system's `libtorrent-rasterbar`.
 
 ## State
 
@@ -45,8 +46,7 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   person's order, each on or off, and adds one by its address, which is shown nowhere since it can hold a key. Cinemeta is there from the
   start, off; a show whose episodes no add-on tells of offers to turn it on.
   A title they list plays when one of them has a stream of it at an address: the likeliest are tried in order until one opens. The film is
-  read ahead of the playing, waits when the network is late, and pauses with the reason when it is lost; Play tries again. Torrents are not
-  played.
+  read ahead of the playing, waits when the network is late, and pauses with the reason when it is lost; Play tries again.
   Versions, beside Play and over the cards of the episodes and of Continue Watching, lists every stream they have of it, by add-on, with its
   sharpness, its size and what the add-on says of it, and the one last played before the others; the one chosen is the only one tried.
   The list may be narrowed to those of one sharpness, which is kept for the next film that has some.
@@ -62,6 +62,13 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   Search (Ctrl+F in the library) looks through the folders by name and asks every add-on that can be searched for the words typed, once they
   stand for a moment; it shows the first page each one gives.
   While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack.
+- Torrents (`Source/Photon/Torrents.h`, by libtorrent), off until Settings, Add-ons turns them on: the streams of add-ons that are one, a magnet
+  link copied (Ctrl+V, or the menu) and a `.torrent` file opened or dropped on the window. The film a link names plays, else the largest in it,
+  while it arrives: what is read next is asked for first, a seek changes that, and no more than 1 GB ahead comes. What arrived stays in
+  `%LOCALAPPDATA%\Glassier\Lumen\Torrents`, up to 10 GB or half of what the disk has free; the farthest from the playing goes, then the oldest
+  films, and Settings clears it. Others are sent 512 KB a second at most, and nothing once the film is closed. While one plays those who share it see
+  this computer's IP address. Trackers at https are left out on Windows, and the timeline has no pictures of such a film. Play what you have the
+  right to.
 - After an episode comes the next: a card over the credits offers it (from the chapter that names them, else from the
   music another episode of the season ends with too, else for the last half minute), Return plays it, Escape puts it away, and it begins by itself when the film ends, unless the settings say not to. It is the next file of the show
   in its folder or its next season's, or what an add-on tells follows; it keeps the speed and the window.

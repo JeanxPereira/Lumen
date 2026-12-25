@@ -1,5 +1,8 @@
 #include "Photon/AddOnsPane.h"
 
+#include "Photon/Torrents.h"
+#include "Photon/Version.h"
+
 #include <Glassier/Components/GroupedForm.h>
 #include <Glassier/Components/HierarchicalColors.h>
 #include <Glassier/Components/PopUpButton.h>
@@ -91,7 +94,7 @@ FormRowSpec KeptRow(AddOns* addOns, const Row& row, bool first, bool last, Appea
 std::string Cautions(const Manifest& manifest) {
     std::string cautions;
     if (manifest.adult) cautions += "\nIt has adult content.";
-    if (manifest.p2p) cautions += "\nIt gives torrents, which Lumen does not play.";
+    if (manifest.p2p) cautions += PlaysTorrents() ? "\nIt gives torrents: those who share one see your IP address." : "\nIt gives torrents, which are off (below).";
     return cautions;
 }
 
@@ -128,6 +131,22 @@ FormSectionSpec AddSection(AddOns* addOns, Appearance appearance) {
     return FormSection("Add", std::move(rows));
 }
 
+FormSectionSpec TorrentsSection(const std::function<void()>& changed, Appearance appearance) {
+    const auto told = [changed] {
+        if (changed) changed();
+    };
+    std::vector<FormRowSpec> rows;
+    std::vector<Element> turn;
+    turn.push_back(Switch(PlaysTorrents(), [told](bool on) { ChooseTorrents(on), told(); }));
+    rows.push_back(RowOf(Lines("Play torrents", "A torrent comes from the others who share it. While one plays, they see your IP address, and what you have of it is sent to them. Play what you have the right to.", appearance, 0), std::move(turn)));
+    if (const std::uint64_t kept = TorrentsKept(); kept > 0) {
+        std::vector<Element> clear;
+        clear.push_back(PushButton("Clear", [told] { ForgetTorrents(), told(); }));
+        rows.push_back(RowOf(Lines("Kept on this computer", SizeText(kept) + kDot + "The oldest go by themselves.", appearance), std::move(clear)));
+    }
+    return FormSection("Torrents", std::move(rows));
+}
+
 } // namespace
 
 Element AddOnsPane::body() {
@@ -139,6 +158,7 @@ Element AddOnsPane::body() {
     std::vector<FormSectionSpec> sections;
     sections.push_back(FormSection("Add-ons", std::move(kept)));
     sections.push_back(AddSection(addOns, appearance));
+    sections.push_back(TorrentsSection(changed, appearance));
     std::vector<FormRowSpec> about;
     about.push_back(RowOf(Lines("What an add-on learns", "An add-on is a server on the internet and runs nothing in Lumen. While it is on, it sees your IP address and what you open and search with it.", appearance, 0), {}));
     sections.push_back(FormSection(std::nullopt, std::move(about)));

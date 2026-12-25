@@ -66,7 +66,7 @@ struct Subtitles {
 };
 
 struct Stream {
-    // Where the film is. Url alone is something FFmpeg opens by itself.
+    // Where the film is. Url alone is something FFmpeg opens by itself; Torrents.h reads a Torrent.
     enum class Kind { Url, YouTube, Torrent, Archive, Usenet, Frame, External };
     Kind kind = Kind::Url;
     std::string address;                  // the URL, the YouTube id or the torrent's hash
@@ -81,7 +81,7 @@ struct Stream {
     bool notWebReady = false;
     bool operator==(const Stream&) const = default;
 
-    // An http or https address: what this player plays.
+    // What this player plays: an http or https address, and a torrent once the person turned them on (Torrents.h).
     bool Playable() const;
 };
 
