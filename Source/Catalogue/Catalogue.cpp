@@ -17,8 +17,13 @@ namespace {
 // The specials come after every season.
 int Place(int season) { return season == 0 ? INT_MAX : season; }
 
+std::string Utf8(const std::filesystem::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
 bool Extra(const std::filesystem::path& file) {
-    const std::string key = TitleKey(PathText(file.stem()));
+    const std::string key = TitleKey(Utf8(file.stem()));
     return key.ends_with("sample") || key.ends_with("trailer");
 }
 
@@ -36,7 +41,7 @@ std::vector<Title> Gather(const std::filesystem::path& root, const std::vector<s
     std::vector<Title> titles;
     std::vector<std::string> keys;
     for (const std::filesystem::path& file : files) {
-        Naming naming = ReadName(PathText(file.lexically_relative(root)), latestYear);
+        Naming naming = ReadName(Utf8(file.lexically_relative(root)), latestYear);
         const Title::Kind kind = naming.season ? Title::Kind::Show : Title::Kind::Film;
         const std::string key = TitleKey(naming.title);
         std::size_t at = 0;

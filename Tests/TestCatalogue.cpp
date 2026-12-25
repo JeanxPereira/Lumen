@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include <fstream>
+
 using namespace Lumen;
 
 namespace {
@@ -73,4 +75,21 @@ TEST_CASE("catalogue: one show of its files, one title of two years") {
     CHECK(Seasons(titles[1]) == std::vector<int>{1, 2, 0});
     CHECK(titles[2].id == "film:dune:1984");
     CHECK(titles[3].videos.size() == 2);
+}
+
+TEST_CASE("catalogue: a folder read, and the folders over it say nothing") {
+    namespace fs = std::filesystem;
+    const fs::path home = fs::temp_directory_path() / "LumenTests (1999)", root = home / u8"S\u00E9ries";
+    for (const char8_t* file : {u8"Alien.MKV", u8"Alien-trailer.mkv", u8"notes.txt", u8"song.mp3", u8"A\u00E7\u00E3o/Season 1/01.mkv", u8"\u6771\u4EAC.mp4"}) {
+        fs::create_directories((root / file).parent_path());
+        std::ofstream(root / file) << "x";
+    }
+    const std::vector<Title> titles = Gather(root, FindFilms(root, {}), 2027);
+    REQUIRE(titles.size() == 3);
+    CHECK(titles[0].name == "Alien");
+    CHECK(titles[0].year == 0);
+    CHECK(titles[1].name == "A\xC3\xA7\xC3\xA3o");
+    CHECK(titles[1].videos[0].season == 1);
+    CHECK(FindFilms(home / "none", {}).empty());
+    fs::remove_all(home);
 }
