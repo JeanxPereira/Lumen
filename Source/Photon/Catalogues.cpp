@@ -40,6 +40,7 @@ struct Catalogues::Board {
     std::vector<Addon> addOns;
     std::vector<Slot> slots;
     std::map<std::string, std::shared_ptr<const Meta>> looked;   // null: on its way
+    std::set<std::string> unknown;     // what no one told of
 
     Slot* Find(const std::string& id) {
         const auto at = std::ranges::find_if(slots, [&](const Slot& slot) { return IdOf(slot) == id; });
@@ -130,14 +131,20 @@ void Catalogues::More(const std::string& id) {
 void Catalogues::Look(const std::string& type, const std::string& id) {
     const std::lock_guard<std::mutex> lock(board_->mutex);
     if (!board_->looked.emplace(TitleOf(type, id), nullptr).second) return;
+    board_->unknown.erase(TitleOf(type, id));
     std::thread([board = board_, addOns = board_->addOns, type, id, stop = board_->over.get_token()] {
         auto meta = std::make_shared<Meta>();
         const Failure failure = AskMeta(addOns, type, id, stop, meta.get());
         const std::lock_guard<std::mutex> lock(board->mutex);
-        if (failure) board->looked.erase(TitleOf(type, id));   // asked again the next time its page is opened
+        if (failure) board->looked.erase(TitleOf(type, id)), board->unknown.insert(TitleOf(type, id));   // asked again the next time its page is opened
         else board->looked[TitleOf(type, id)] = std::move(meta);
-        if (!failure) board->Tell();
+        board->Tell();
     }).detach();
+}
+
+bool Catalogues::Unknown(const std::string& type, const std::string& id) const {
+    const std::lock_guard<std::mutex> lock(board_->mutex);
+    return board_->unknown.contains(TitleOf(type, id));
 }
 
 std::shared_ptr<const Meta> Catalogues::Looked(const std::string& type, const std::string& id) const {

@@ -36,6 +36,8 @@ public:
     void More(const std::string& id);
     // All that is told of a title, from the first add-on that knows it.
     void Look(const std::string& type, const std::string& id);
+    // No add-on knew it, or none answered; false again once it is asked for again.
+    bool Unknown(const std::string& type, const std::string& id) const;
     // None until then, or when no one knew it.
     std::shared_ptr<const Meta> Looked(const std::string& type, const std::string& id) const;
 

@@ -45,6 +45,7 @@ public:
         std::function<void()> giveUp;                                      // which is no longer wanted
         std::function<void()> addFolder;                                   // the folder dialog
         std::function<void(Glassier::Components::MenuRequest)> menu;
+        std::function<void()> useCinemeta;                                 // turned on, among the add-ons
         std::function<void()> redraw;                                      // a frame wanted, from any thread
     };
     // `addOns` outlives it.
@@ -98,7 +99,7 @@ private:
     std::vector<Photon::Film> ended_;  // the shows' last episodes, seen to their end, whose next is not known yet
     std::uint64_t revision_ = 0;       // the add-ons' when they were last asked; 0: the library was not opened
     std::unique_ptr<Stills> stills_;   // last: their threads ask for frames
-    std::array<std::unique_ptr<Stills>, 4> fetched_;   // the pictures that have to be fetched, some at a time
+    std::unique_ptr<Stills> fetched_;  // the pictures that have to be fetched, some at a time
     Photon::Catalogues catalogues_;
     Photon::Search search_;
     Photon::Streams streams_;

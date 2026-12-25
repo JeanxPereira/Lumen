@@ -136,7 +136,8 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
                                if (std::optional<Seen> seen = fromStart ? library_.Find(PathText(film)) : std::nullopt) seen->position = 0.0, library_.Remember(std::move(*seen));
                                Change(film);
                            },
-                           [this](Photon::Wanted film) { Change(std::move(film)); }, [this] { GiveUp(); }, [this] { ChooseFolder(); }, [this](Components::MenuRequest request) { menus_->Ask(std::move(request)); }, [this] { Redraw(); }}) {
+                           [this](Photon::Wanted film) { Change(std::move(film)); }, [this] { GiveUp(); }, [this] { ChooseFolder(); }, [this](Components::MenuRequest request) { menus_->Ask(std::move(request)); },
+                           [this] { addOns_->Turn(std::string(Photon::kCinemeta), true); }, [this] { Redraw(); }}) {
     inbox_->player = this;
     if (const std::filesystem::path data = App::DataFolder(); !data.empty()) Photon::KeepIn(data / "Lumen" / "Answers");
     stage_->FollowSaved();

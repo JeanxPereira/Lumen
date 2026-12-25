@@ -12,8 +12,8 @@ namespace Lumen {
 
 using Glassier::Image;
 
-Stills::Stills(std::function<void()> ready) : ready_(std::move(ready)) {
-    thread_ = std::thread([this] { Run(); });
+Stills::Stills(std::function<void()> ready, int threads) : ready_(std::move(ready)) {
+    for (int i = 0; i < threads; ++i) threads_.emplace_back([this] { Run(); });
 }
 
 Stills::~Stills() {
@@ -23,13 +23,17 @@ Stills::~Stills() {
     }
     fetching_.request_stop();
     wanted_.notify_all();
-    thread_.join();
+    for (std::thread& thread : threads_) thread.join();
 }
 
 void Stills::Ask(StillRequest request, bool first) {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (!found_.emplace(request.key, nullptr).second) return;
+        if (!found_.emplace(request.key, nullptr).second) {
+            const auto waits = std::ranges::find(waiting_, request.key, &StillRequest::key);
+            if (first && waits != waiting_.end()) std::rotate(waiting_.begin(), waits, waits + 1);
+            return;
+        }
         if (first) waiting_.push_front(std::move(request));
         else waiting_.push_back(std::move(request));
     }
