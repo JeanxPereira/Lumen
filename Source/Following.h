@@ -34,6 +34,14 @@ std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double d
 // A server that has not the film sends a short one that says so: the next would be another, and so on through the show.
 bool StandsIn(const Place& place, double duration);
 
+// What went on by itself since the person last did something: episodes begun, and the second of a steady clock it was.
+struct Unattended {
+    int episodes = 0;
+    double since = 0.0;
+};
+// Whether one more may begin by itself: as the TV app has it, two hours on it stops once more than three have.
+bool GoesOn(const Unattended& run, double now);
+
 // Whether the next episode begins by itself (preferences, domain "Lumen", key "PlaysNextEpisode"). Any thread.
 bool PlaysOn();
 void SetPlaysOn(bool on);

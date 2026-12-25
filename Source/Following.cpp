@@ -115,6 +115,12 @@ std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double d
 
 bool StandsIn(const Place& place, double duration) { return place.Remote() && duration < 90.0; }
 
+bool GoesOn(const Unattended& run, double now) {
+    constexpr double kUnbroken = 7200.0;
+    constexpr int kEpisodes = 3;
+    return now - run.since < kUnbroken || run.episodes <= kEpisodes;
+}
+
 bool PlaysOn() { return Active(); }
 
 void SetPlaysOn(bool on) {

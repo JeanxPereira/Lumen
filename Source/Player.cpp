@@ -184,7 +184,11 @@ std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, Place film) 
     }
     if (remote && made->place.film) made->AskSubtitles(addOns_->Active(), remembers_ ? SubtitlesFor(*made->place.film, library_.Films()) : std::nullopt);
     made->next = std::make_unique<UpNext>(*made->media, made->place, addOns_->Active(), assets_,
-                                          UpNext::Actions{[this](const Following& next) { next.wanted ? Change(*next.wanted) : Change(next.file, true); }, [this] { GiveUp(); }, [this] { Redraw(); }});
+                                          UpNext::Actions{[this](const Following& next, bool byItself) {
+                                                              if (byItself) ++run_.episodes;
+                                                              next.wanted ? Change(*next.wanted) : Change(next.file, true);
+                                                          },
+                                                          [this] { return GoesOn(run_, Now()); }, [this] { GiveUp(); }, [this] { Redraw(); }});
     made->skip = std::make_unique<SkipButton>(*made->media, made->place, assets_, [this] { Redraw(); });
     for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
     return made;
@@ -296,6 +300,7 @@ void Player::TakeNext(Render::Layer& parent) {
         std::swap(showing_, next);
     }
     next.reset(), phases_ = {};
+    if (!goesOn) run_ = {0, Now()};
     if (showing_) Remember();   // it is the last film played from now on
     else ShowFilms();
     if (host_ != nullptr && !goesOn && !host_->IsFullScreen() && !host_->IsZoomed()) host_->ResizeBody(Body());
@@ -480,6 +485,7 @@ void Player::Release() {
 bool Player::Pointer(const Platform::PointerEvent& event) {
     using Type = Platform::PointerEvent::Type;
     const Runtime::PointerPhase phase = phases_.Of(event);
+    if (event.type == Type::Down) run_ = {0, Now()};
     // An open menu takes every event.
     if (menus_->Pointer(phase, event.position)) return true;
     if (event.button != 0 && (event.type == Type::Down || event.type == Type::Up)) {
@@ -511,6 +517,7 @@ bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& fil
 }
 
 bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
+    run_ = {0, Now()};
     if (menus_->Key(key, phase)) return true;
     const bool down = phase == Runtime::KeyPhase::Down;
     // Tab changes a film's controls; Control and the comma open the settings.

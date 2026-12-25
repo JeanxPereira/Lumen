@@ -75,4 +75,11 @@ TEST_CASE("following: it is offered from the credits' chapter, else shortly befo
     CHECK_FALSE(StandsIn({}, 30.0));
 }
 
+TEST_CASE("following: episodes go on by themselves for two hours, and after those until more than three have") {
+    CHECK(GoesOn({9, 100.0}, 7299.0));
+    CHECK(GoesOn({3, 100.0}, 7300.0));
+    CHECK_FALSE(GoesOn({4, 100.0}, 7300.0));
+    CHECK(GoesOn({0, 100.0}, 90000.0));
+}
+
 TEST_SUITE_END();

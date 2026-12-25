@@ -22,7 +22,8 @@ namespace Lumen {
 class UpNext {
 public:
     struct Actions {
-        std::function<void(const Following&)> open;   // the film in this one's place
+        std::function<void(const Following&, bool byItself)> open;   // the film in this one's place
+        std::function<bool()> goesOn;                 // whether it may begin by itself
         std::function<void()> giveUp;                 // which is no longer wanted
         std::function<void()> redraw;                 // a frame wanted, from any thread
     };
@@ -54,6 +55,8 @@ private:
     struct Model;
     bool Offered() const;
     void PutAway();
+    void Open(bool byItself);
+    bool Begins() const { return begins_ && PlaysOn() && actions_.goesOn(); }
     void Tell(const Stage& stage);
 
     Media& media_;

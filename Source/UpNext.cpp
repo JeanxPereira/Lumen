@@ -118,11 +118,13 @@ bool UpNext::Offered() const { return from_ && !away_ && (model_->opening || med
 
 bool UpNext::Opening() const { return model_->opening; }
 
-void UpNext::Play() {
+void UpNext::Play() { Open(false); }
+
+void UpNext::Open(bool byItself) {
     const std::optional<Following> next = Next();
     if (!next || model_->opening) return;
     model_->opening = true, model_->refused = away_ = false;
-    actions_.open(*next);
+    actions_.open(*next, byItself);
     actions_.redraw();
 }
 
@@ -146,7 +148,7 @@ void UpNext::Tell(const Stage& stage) {
     if (!now.refused) {
         now.note.clear();
         const double left = (media_.Duration() - media_.Position()) / std::max(media_.Rate(), 0.1);
-        if (!now.opening && begins_ && PlaysOn() && !media_.Ended()) now.note = "Starts in " + std::to_string(std::max(1, static_cast<int>(std::ceil(left)))) + " s";
+        if (!now.opening && Begins() && !media_.Ended()) now.note = "Starts in " + std::to_string(std::max(1, static_cast<int>(std::ceil(left)))) + " s";
     }
     if (!stills_) {
         const int width = static_cast<int>(std::lround(kPictureWidth * 2.0)), height = static_cast<int>(std::lround(kPictureHeight * 2.0));
@@ -170,7 +172,7 @@ bool UpNext::Update(const Stage& stage, double bottom, std::vector<Render::Layer
     // Gone back in the film, it is offered again.
     if (away_ && from_ && media_.Position() < *from_) away_ = false;
     const bool offered = Offered();
-    if (offered && !model_->opening && !model_->refused && media_.Ended() && !media_.Paused() && begins_ && PlaysOn()) Play();
+    if (offered && !model_->opening && !model_->refused && media_.Ended() && !media_.Paused() && Begins()) Open(true);
     if (offered) Tell(stage);
     return card_->Update(stage, offered, bottom, order, error);
 }
