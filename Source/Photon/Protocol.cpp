@@ -1,5 +1,7 @@
 #include "Photon/Protocol.h"
 
+#include "Photon/Torrents.h"
+
 #include <Glassier/Asset/Json.h>
 
 #include <algorithm>
@@ -264,7 +266,10 @@ bool Manifest::Supports(const Request& request) const {
     return resource != resources.end() && std::ranges::contains(resource->types, request.type) && HasPrefix(resource->idPrefixes, request.id);
 }
 
-bool Stream::Playable() const { return kind == Kind::Url && (address.starts_with("https://") || address.starts_with("http://")); }
+bool Stream::Playable() const {
+    if (kind == Kind::Torrent) return PlaysTorrents();
+    return kind == Kind::Url && (address.starts_with("https://") || address.starts_with("http://"));
+}
 
 std::string ManifestAddress(std::string_view typed, std::string* error) {
     constexpr std::string_view spaces = " \t\r\n";

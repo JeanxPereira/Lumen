@@ -19,6 +19,7 @@ endif()
 add_subdirectory("${GLASSIER_DIR}" Glassier EXCLUDE_FROM_ALL)
 
 include(CMake/FFmpeg.cmake)
+include(CMake/Torrent.cmake)
 
 # The player, for the program and its check.
 add_library(LumenPlayer STATIC
@@ -50,6 +51,7 @@ add_library(LumenPlayer STATIC
     Source/Photon/Protocol.cpp
     Source/Photon/Search.cpp
     Source/Photon/Streams.cpp
+    Source/Photon/Torrents.cpp
     Source/Photon/Version.cpp
     Source/Showing.cpp
     Source/SkipButton.cpp
@@ -76,12 +78,12 @@ add_library(LumenPlayer STATIC
     Source/Video/ToneMap.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
-    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp Source/Photon/Sparse_Win32.cpp)
 else()
-    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp Source/Photon/Sparse_Linux.cpp)
 endif()
 target_include_directories(LumenPlayer PUBLIC Source)
-target_link_libraries(LumenPlayer PUBLIC GlassierApp FFmpeg)
+target_link_libraries(LumenPlayer PUBLIC GlassierApp FFmpeg PRIVATE Torrent)
 # Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
 target_compile_definitions(LumenPlayer PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
 glassier_target_warnings(LumenPlayer)
@@ -116,9 +118,14 @@ target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
 add_test(NAME LumenTests COMMAND LumenTests)
 
 # The add-ons: what is read of them, and asked over the network of a server of the test's own, which needs Node.
-add_executable(PhotonTests Tests/TestFollowing.cpp Tests/TestSkips.cpp Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Following.cpp Source/Skips.cpp Source/Media/SoundPrint.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Film.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/FindSubtitles.cpp Source/Media/Subtitles.cpp Source/Media/SubtitleStream.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp Source/Photon/Streams.cpp Source/Photon/Version.cpp)
+add_executable(PhotonTests Tests/TestFollowing.cpp Tests/TestSkips.cpp Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Tests/TestTorrents.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Following.cpp Source/Skips.cpp Source/Media/SoundPrint.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Film.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/FindSubtitles.cpp Source/Media/Subtitles.cpp Source/Media/SubtitleStream.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp Source/Photon/Streams.cpp Source/Photon/Torrents.cpp Source/Photon/Version.cpp)
+if(WIN32)
+    target_sources(PhotonTests PRIVATE Source/Photon/Sparse_Win32.cpp)
+else()
+    target_sources(PhotonTests PRIVATE Source/Photon/Sparse_Linux.cpp)
+endif()
 target_include_directories(PhotonTests PRIVATE Source)
-target_link_libraries(PhotonTests PRIVATE GlassierApp FFmpeg doctest::doctest_with_main)
+target_link_libraries(PhotonTests PRIVATE GlassierApp FFmpeg Torrent doctest::doctest_with_main)
 glassier_target_warnings(PhotonTests)
 target_compile_options(PhotonTests PRIVATE -Wno-c2y-extensions)
 ffmpeg_copy_runtime(PhotonTests)
@@ -142,7 +149,7 @@ if(NODE)
         DEPENDS Tests/TestAddon/clip.srt VERBATIM)
     add_custom_target(Clips DEPENDS "${CLIPS}/clip.mp4")
     add_dependencies(PhotonTests Clips)
-    foreach(suite client network add-ons-server catalogues films)
+    foreach(suite client network add-ons-server catalogues films torrents)
         add_test(NAME photon-${suite} COMMAND "${NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAddon/Run.mjs" "${CLIPS}" $<TARGET_FILE:PhotonTests> --test-suite=${suite})
         set_tests_properties(photon-${suite} PROPERTIES TIMEOUT 60)
     endforeach()

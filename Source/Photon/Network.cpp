@@ -1,8 +1,11 @@
 #include "Photon/Network.h"
 
+#include "Photon/Torrents.h"
+
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
+#include <libavutil/mem.h>
 }
 
 #include <algorithm>
@@ -20,6 +23,7 @@ using Clock = std::chrono::steady_clock;
 // http carries the redirections, crypto and data the playlists' keys. No file, concat or pipe.
 constexpr const char* kProtocols = "http,https,httpproxy,tcp,tls,crypto,data";
 constexpr const char* kAgent = "Lumen";
+constexpr int kPatience = 2;   // a torrent's time, in a server's: those who share it are found first
 
 std::string TextOf(int code) {
     if (code == AVERROR(ETIMEDOUT) || code == AVERROR_EXIT) return "the server did not answer in time";
@@ -110,6 +114,27 @@ Failure Fetch(const std::string& address, std::stop_token stop, std::string* bod
     return explain(code);
 }
 
+RemoteFilm::RemoteFilm() = default;
+
+std::string RemoteFilm::Name() const { return torrent_ ? torrent_->Name() : std::string(); }
+
+int RemoteFilm::ReadTorrent(void* self, std::uint8_t* to, int most) {
+    auto* film = static_cast<RemoteFilm*>(self);
+    const int read = film->torrent_->Read(to, most, &film->lost_);
+    return read > 0 ? read : read == 0 ? AVERROR_EOF : film->lost_ ? AVERROR(EIO) : AVERROR_EXIT;
+}
+
+std::int64_t RemoteFilm::SeekTorrent(void* self, std::int64_t at, int from) {
+    TorrentFile& file = *static_cast<RemoteFilm*>(self)->torrent_;
+    if ((from & AVSEEK_SIZE) != 0) return file.Size();
+    const int whence = from & ~AVSEEK_FORCE;
+    if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) return AVERROR(EINVAL);
+    const std::int64_t to = at + (whence == SEEK_CUR ? file.At() : whence == SEEK_END ? file.Size() : 0);
+    if (to < 0) return AVERROR(EINVAL);
+    file.Seek(to);
+    return to;
+}
+
 int RemoteFilm::Stopped(void* self) {
     const auto* film = static_cast<const RemoteFilm*>(self);
     return film->interrupted_ || film->stop_.stop_requested() || (film->deadline_ && Clock::now() >= *film->deadline_) ? 1 : 0;
@@ -117,7 +142,8 @@ int RemoteFilm::Stopped(void* self) {
 
 Failure RemoteFilm::Explain(int code) const {
     if (interrupted_ || stop_.stop_requested()) return {Fault::Cancelled, "cancelled"};
-    if (deadline_ && Clock::now() >= *deadline_) return {Fault::TimedOut, "the server did not answer in time"};
+    if (lost_) return lost_;
+    if (deadline_ && Clock::now() >= *deadline_) return torrent_ ? Failure {Fault::Unshared, "no one who shares it answered in time"} : Failure {Fault::TimedOut, "the server did not answer in time"};
     if (code == AVERROR_INVALIDDATA || code == AVERROR_EOF || code == AVERROR_STREAM_NOT_FOUND) return {Fault::Unreadable, "this is not a film that can be read"};
     return {FaultOf(code), TextOf(code)};
 }
@@ -125,7 +151,8 @@ Failure RemoteFilm::Explain(int code) const {
 std::unique_ptr<RemoteFilm> RemoteFilm::Open(const FilmAddress& address, std::stop_token stop, Failure* failure, const FilmLimits& limits) {
     std::unique_ptr<RemoteFilm> film(new RemoteFilm());
     film->stop_ = std::move(stop);
-    film->deadline_ = Clock::now() + limits.open;
+    const bool torrent = IsMagnet(address.url);
+    film->deadline_ = Clock::now() + limits.open * (torrent ? kPatience : 1);
     film->options_ = {{"protocol_whitelist", kProtocols}, {"tls_verify", "1"}, {"user_agent", kAgent}, {"rw_timeout", Micro(limits.silence)}, {"reconnect", "1"}, {"reconnect_on_network_error", "1"}, {"reconnect_delay_max", std::to_string(limits.reconnectSeconds)}};
     if (const std::string lines = HeaderLines(address.headers); !lines.empty()) film->options_["headers"] = lines;
 
@@ -143,21 +170,36 @@ std::unique_ptr<RemoteFilm> RemoteFilm::Open(const FilmAddress& address, std::st
         av_dict_free(&options);
         return code;
     };
+    std::string name = address.url;
+    if (torrent) {
+        film->torrent_ = TorrentFile::Open(address.url, [self = film.get()] { return Stopped(self) != 0; }, failure);
+        if (!film->torrent_) {
+            if (!*failure) *failure = film->interrupted_ || film->stop_.stop_requested() ? Failure {Fault::Cancelled, "cancelled"} : Failure {Fault::Unshared, "no one who shares it answered in time"};
+            return nullptr;
+        }
+        constexpr int kPiece = 1 << 16;
+        film->input_ = avio_alloc_context(static_cast<unsigned char*>(av_malloc(kPiece)), kPiece, 0, film.get(), &RemoteFilm::ReadTorrent, nullptr, &RemoteFilm::SeekTorrent);
+        film->format_->pb = film->input_;
+        // Its name says what it is; a playlist in a torrent names files that no one checked.
+        film->format_->io_open = [](AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) { return AVERROR(EPERM); };
+        name = film->torrent_->Name();
+    }
     Options options(film->options_);
     // On failure the context is freed and format_ is null.
-    int code = avformat_open_input(&film->format_, address.url.c_str(), nullptr, &options.entries);
+    int code = avformat_open_input(&film->format_, name.c_str(), nullptr, &options.entries);
     if (code >= 0) code = avformat_find_stream_info(film->format_, nullptr);
     if (code < 0) {
         *failure = film->Explain(code);
         return nullptr;
     }
-    film->patience_ = limits.read;
+    film->patience_ = limits.read * (torrent ? kPatience : 1);
     *failure = {};
     return film;
 }
 
 RemoteFilm::~RemoteFilm() {
     if (format_ != nullptr) avformat_close_input(&format_);
+    if (input_ != nullptr) av_freep(&input_->buffer), avio_context_free(&input_);
 }
 
 RemoteFilm::Got RemoteFilm::Read(AVPacket* packet, Failure* failure) {
@@ -170,7 +212,7 @@ RemoteFilm::Got RemoteFilm::Read(AVPacket* packet, Failure* failure) {
 }
 
 Failure RemoteFilm::Seek(double seconds) {
-    interrupted_ = false;
+    interrupted_ = false, lost_ = {};
     deadline_ = Clock::now() + patience_;
     const int code = av_seek_frame(format_, -1, static_cast<std::int64_t>(seconds * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
     return code < 0 ? Explain(code) : Failure {};

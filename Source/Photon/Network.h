@@ -1,12 +1,14 @@
 #pragma once
 
-// What comes from the network, by FFmpeg's own http and https: an addon's answer read whole, and a film opened from an address.
+// What comes from the network, by FFmpeg's own http and https: an addon's answer read whole, and a film opened from an address, or from the
+// others who share it when the address is a magnet link (Torrents.h).
 // The addresses come from addons, which are not trusted: only http and https are opened (FFmpeg by itself would open a file's path), and
 // certificates are verified, a playlist's segments' too (FFmpeg by itself takes any).
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -20,6 +22,8 @@ struct AVPacket;
 
 namespace Lumen::Photon {
 
+class TorrentFile;
+
 enum class Fault {
     None,
     Cancelled,   // by the caller
@@ -30,6 +34,11 @@ enum class Fault {
     TooLarge,
     Network,     // no connection, a connection lost, a certificate that is not valid
     Unreadable,  // it arrived and is not a film FFmpeg reads
+    // A torrent's:
+    Unshared,    // no one who has it answered in time
+    NoFilm,      // it has none in it
+    TorrentsOff, // the person has not turned them on
+    Disk,        // what arrives could not be written
 };
 
 struct Failure {
@@ -66,6 +75,8 @@ public:
     RemoteFilm(const RemoteFilm&) = delete;
     RemoteFilm& operator=(const RemoteFilm&) = delete;
 
+    // The film's file in a torrent; empty for one from a server.
+    std::string Name() const;
     // For the decoders; reading and seeking go through this class.
     AVFormatContext* Format() const { return format_; }
 
@@ -78,11 +89,16 @@ public:
     void Interrupt() { interrupted_ = true; }
 
 private:
-    RemoteFilm() = default;
+    RemoteFilm();
     static int Stopped(void* self);
+    static int ReadTorrent(void* self, std::uint8_t* to, int most);
+    static std::int64_t SeekTorrent(void* self, std::int64_t at, int from);
     Failure Explain(int code) const;
 
     AVFormatContext* format_ = nullptr;
+    std::unique_ptr<TorrentFile> torrent_;
+    AVIOContext* input_ = nullptr;   // the torrent's
+    Failure lost_;                   // and why it could not be read
     std::stop_token stop_;
     std::atomic<bool> interrupted_ {false};
     std::optional<std::chrono::steady_clock::time_point> deadline_;
