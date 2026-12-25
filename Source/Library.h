@@ -1,0 +1,55 @@
+#pragma once
+
+// The films played before: where each was left and with which tracks, the last one first, kept in the user's preferences (domain "Lumen").
+
+#include <Glassier/Asset/PropertyList.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Lumen {
+
+struct Seen {
+    std::string path;    // UTF-8, absolute
+    std::string title;
+    double position = 0.0, duration = 0.0;   // seconds
+    std::size_t sound = 0;                   // the track heard
+    std::optional<std::size_t> subtitles;    // the track shown, none: off
+    bool operator==(const Seen&) const = default;
+};
+
+// Where a film is taken up again: 0 when it was hardly begun or as good as over.
+double ResumeAt(const Seen& film);
+// The part played, 0 to 1, of a film that would be taken up again; 0 otherwise.
+double PartPlayed(const Seen& film);
+
+// A film put first, in place of what was known of the same path; the oldest past `most` go.
+void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most);
+
+Glassier::Asset::Value ToValue(const std::vector<Seen>& films);
+// What is not a film is left out.
+std::vector<Seen> FromValue(const Glassier::Asset::Value& value);
+
+// How a path is kept.
+std::string PathText(const std::filesystem::path& file);
+std::filesystem::path PathOf(const std::string& text);
+
+// The kept list. Any thread; another Lumen's films are read before each write.
+class Library {
+public:
+    std::vector<Seen> Films() const;
+    std::optional<Seen> Find(const std::string& path) const;
+    void Remember(Seen film);
+    void Forget(const std::string& path);
+    void Clear();
+
+private:
+    void Write(const std::vector<Seen>& films) const;
+    mutable std::mutex mutex_;
+};
+
+} // namespace Lumen

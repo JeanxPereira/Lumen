@@ -8,6 +8,8 @@
 //   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
 //   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
+//   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
+//   --drag <file> holds a file over the window, --drop <file> lets it go there.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
 #include "Player.h"
@@ -129,12 +131,17 @@ int main(int argc, char** argv) {
     if (!film || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = Lumen::Player::Open(*film, assets, &error);
+    const std::unique_ptr<Lumen::Player> player = Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
     PrepareFilm(arguments, player->Film());
     PreparePlayer(arguments, *player);
+    if (const auto next = arguments.Value("--then")) player->Change(*next);
+    App::WindowContent content = player->Content();
+    if (const auto file = arguments.Value("--drag")) content.drop(Platform::DropPhase::Enter, {}, {*file}, {});
+    if (const auto file = arguments.Value("--drop")) std::fprintf(stderr, "drop: %s\n", content.drop(Platform::DropPhase::Drop, {}, {*file}, {}) ? "taken" : "refused");
     std::fflush(stderr);
-    const int code = arguments.Value("--dump") ? App::DumpContent(arguments, assets, player->Content(), player->Body(), "LumenCheck") : RunInWindow(arguments, *player, &error);
+    const int code = arguments.Value("--dump") ? App::DumpContent(arguments, assets, std::move(content), player->Body(), "LumenCheck") : RunInWindow(arguments, *player, &error);
+    if (arguments.Value("--dump")) player->Remember();
     if (arguments.Has("--state")) PrintState(player->Film());
     if (code != 0) std::fprintf(stderr, "LumenCheck: %s\n", error.c_str());
     return code;

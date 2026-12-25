@@ -212,7 +212,7 @@ public:
             if (soundIndex_ < 0 || index >= tracks_.size() || index == asked_) return;
             asked_ = index;
             if (seek_) return;   // a seek on its way takes the track with it
-            seek_ = Clock();
+            seek_ = Where();
         }
         room_.notify_all();
     }
@@ -241,7 +241,7 @@ public:
             if (!captions_[*index].decoder || !captions_[*index].decoder->Pictures()) return;
             if (!thread_.joinable()) return ReadCaptions();
             if (seek_) return;
-            seek_ = Clock();
+            seek_ = Where();
         }
         room_.notify_all();
     }
@@ -256,7 +256,7 @@ public:
             rateAsked_ = std::max(rate, 0.5);
             if (!thread_.joinable()) rate_ = rateAsked_;   // before the start: the first sound is already at it
             if (seek_ || !thread_.joinable()) return;      // a seek on its way takes the speed with it
-            seek_ = Clock();
+            seek_ = Where();
         }
         room_.notify_all();
     }
@@ -270,7 +270,7 @@ public:
     }
     double Position() const override {
         std::lock_guard<std::mutex> lock(mutex_);
-        return std::max(0.0, const_cast<Film*>(this)->Clock() - start_);
+        return std::max(0.0, const_cast<Film*>(this)->Where() - start_);
     }
 
     std::shared_ptr<const VideoFrame> Frame() override {
@@ -355,7 +355,8 @@ private:
     // The frames of sound that wait. Under the mutex.
     std::size_t Sound() const { return (ring_.size() - ringRead_) / Audio::kChannels; }
 
-    // Where the playing is, in the file's time. Under the mutex.
+    // Where the film is, in the file's time, or will be once a seek on its way is done. Under the mutex, as Clock.
+    double Where() { return seek_ ? *seek_ : landing_ ? *landing_ : Clock(); }
     double Clock() {
         const double now = Now();
         if (audio_) {
@@ -424,6 +425,7 @@ private:
                 });
                 if (stop_) break;
                 seek = std::exchange(seek_, std::nullopt);
+                if (seek) landing_ = seek;
                 if (!seek && (over || Full())) continue;
             }
             if (seek) {
@@ -491,6 +493,7 @@ private:
         soundStart_.reset();
         if (audio_) heardAtStart_ = audio_->Heard();
         clock_ = to, clockAt_ = Now();
+        landing_.reset();
         anchored_ = true, done_ = false, fresh_ = true;
         rate_ = rateAsked_;
     }
@@ -783,7 +786,8 @@ private:
     std::size_t ringRead_ = 0;
     std::optional<double> soundStart_;
     double clock_ = 0.0, clockAt_ = 0.0;
-    std::optional<double> seek_;
+    std::optional<double> seek_;      // asked for, not begun
+    std::optional<double> landing_;   // begun, the clock not there yet
     std::atomic<float> volume_{1.0f};
     std::atomic<bool> muted_{false};
     double rate_ = 1.0, rateAsked_ = 1.0;   // the speed of what is decoded now, and the one asked for (taken at the next jump)

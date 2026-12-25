@@ -1,0 +1,59 @@
+#include "Showing.h"
+
+#include "Media/ChapterPictures.h"
+
+#include <Glassier/Components/TvPlayerControls.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+
+namespace Lumen {
+
+using namespace Glassier;
+
+namespace {
+
+constexpr Size kLargestBody{1280.0, 720.0};
+constexpr Size kSoundBody{480.0, 270.0};   // a sound alone
+
+} // namespace
+
+Showing::Showing(std::shared_ptr<Media> film, std::filesystem::path from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw)
+    : media(std::move(film)), file(std::move(from)), captions(media, assets), av(media, menus, assets), tv(media, menus, assets) {
+    // The chapters' pictures, decoded beside the playing, at twice the list's thumbnail.
+    if (!media->Chapters().empty() && media->HasVideo())
+        tv.Chapters().SetPictures(std::make_shared<ChapterPictures>(file, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)),
+                                                                    static_cast<int>(std::lround(Components::TvChapterThumbnail.height * 2.0)), std::move(redraw)));
+}
+
+// The pictures' thread asks for frames: it ends first.
+Showing::~Showing() { tv.Chapters().SetPictures(nullptr); }
+
+Size Showing::Body() const {
+    if (!media->HasVideo()) return kSoundBody;
+    const Size picture{static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())};
+    const double k = std::min({1.0, kLargestBody.width / picture.width, kLargestBody.height / picture.height});
+    return {std::round(picture.width * k), std::round(picture.height * k)};
+}
+
+Seen Showing::Now() const {
+    return {PathText(file), NameOf(*media, file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles()};
+}
+
+void Showing::TakeUp(const Seen& seen) {
+    media->SetSoundTrack(seen.sound);
+    media->SetSubtitles(seen.subtitles);
+    if (const double at = ResumeAt(seen); at > 0.0) media->Seek(at);
+}
+
+void Showing::Release() { av.Release(), tv.Release(), captions.Release(), video.Release(); }
+
+std::string NameOf(const Media& media, const std::filesystem::path& file) {
+    if (std::string title = media.Title(); !title.empty()) return title;
+    const std::u8string stem = file.stem().u8string();
+    return {stem.begin(), stem.end()};
+}
+
+} // namespace Lumen
