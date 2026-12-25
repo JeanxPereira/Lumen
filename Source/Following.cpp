@@ -26,22 +26,36 @@ bool NamesCredits(std::string title) {
     return std::ranges::any_of(std::initializer_list<const char*>{"credits", "ending", "outro", "cr\xC3\xA9" "ditos", "creditos", "encerramento"}, [&](const char* word) { return title.contains(word); });
 }
 
-// The episode after a file among those of a folder.
-std::optional<Following> After(const std::filesystem::path& file, const std::filesystem::path& folder, const std::filesystem::path& root, std::stop_token stop) {
+// The show a file is an episode of, among those of a folder, and its place there; none when it is none.
+std::optional<std::pair<Title, std::size_t>> ShowOf(const std::filesystem::path& file, const std::filesystem::path& folder, const std::filesystem::path& root, std::stop_token stop) {
     std::vector<Found> files = FindFilms(folder, stop);
     if (stop.stop_requested()) return std::nullopt;
     for (Found& each : files) each.root = root;
     const std::string path = PathText(file);
-    for (const Title& title : Gather(files, LatestYear())) {
-        const auto playing = std::ranges::find(title.videos, path, &Video::path);
-        if (playing == title.videos.end() || !playing->season) continue;
-        // The same episode may be there twice.
-        const int last = std::max(playing->episode, playing->lastEpisode);
-        const auto next = std::find_if(playing + 1, title.videos.end(), [&](const Video& video) { return video.season != playing->season || video.episode > last; });
-        if (next == title.videos.end() || !next->season || (*next->season == 0 && *playing->season != 0)) return std::nullopt;
-        return Following{PathOf(next->path), {}, Photon::EpisodeWords(*next->season, next->episode), next->title, next->still};
+    for (Title& title : Gather(files, LatestYear())) {
+        const auto at = std::ranges::find(title.videos, path, &Video::path);
+        if (at == title.videos.end() || !at->season) continue;
+        const auto place = static_cast<std::size_t>(at - title.videos.begin());
+        return std::pair(std::move(title), place);
     }
     return std::nullopt;
+}
+
+// The same episode may be there twice.
+bool Same(const Video& one, const Video& other) { return one.season == other.season && one.episode <= std::max(other.episode, other.lastEpisode) && other.episode <= std::max(one.episode, one.lastEpisode); }
+
+// The names are read with the two folders over the file: a season's, and the show's.
+std::filesystem::path RootOf(const std::filesystem::path& file) { return file.parent_path().parent_path().parent_path(); }
+bool IsEpisode(const std::filesystem::path& file) { return ReadName(Utf8(file.lexically_relative(RootOf(file))), LatestYear()).season.has_value(); }
+
+std::optional<Following> After(const std::filesystem::path& file, const std::filesystem::path& folder, std::stop_token stop) {
+    const auto show = ShowOf(file, folder, RootOf(file), std::move(stop));
+    if (!show) return std::nullopt;
+    const std::vector<Video>& videos = show->first.videos;
+    const Video& playing = videos[show->second];
+    const auto next = std::find_if(videos.begin() + static_cast<std::ptrdiff_t>(show->second) + 1, videos.end(), [&](const Video& video) { return !Same(video, playing); });
+    if (next == videos.end() || !next->season || (*next->season == 0 && *playing.season != 0)) return std::nullopt;
+    return Following{PathOf(next->path), {}, Photon::EpisodeWords(*next->season, next->episode), next->title, next->still};
 }
 
 std::atomic<bool>& Active() {
@@ -56,13 +70,27 @@ std::atomic<bool>& Active() {
 
 std::optional<Following> FollowingFile(const std::filesystem::path& file, std::stop_token stop) {
     const std::filesystem::path folder = file.parent_path(), over = folder.parent_path();
-    // The names are read with the two folders over the file: a season's, and the show's.
-    const std::filesystem::path root = over.parent_path();
-    if (!ReadName(Utf8(file.lexically_relative(root)), LatestYear()).season) return std::nullopt;
-    if (std::optional<Following> next = After(file, folder, root, stop)) return next;
+    if (!IsEpisode(file)) return std::nullopt;
+    if (std::optional<Following> next = After(file, folder, stop)) return next;
     // After a season's folder comes the one beside it.
     const bool season = ReadName(Utf8(folder.filename()) + "/01.mkv", LatestYear()).season.has_value();
-    return season && over != folder ? After(file, over, root, stop) : std::nullopt;
+    return season && over != folder ? After(file, over, stop) : std::nullopt;
+}
+
+std::vector<std::filesystem::path> SeasonBeside(const std::filesystem::path& file, std::stop_token stop) {
+    std::vector<std::filesystem::path> beside;
+    const auto show = IsEpisode(file) ? ShowOf(file, file.parent_path(), RootOf(file), std::move(stop)) : std::nullopt;
+    if (!show) return beside;
+    const std::vector<Video>& videos = show->first.videos;
+    const Video& own = videos[show->second];
+    const auto add = [&](std::size_t at) {
+        if (at < videos.size() && videos[at].season == own.season && !Same(videos[at], own)) beside.push_back(PathOf(videos[at].path));
+    };
+    for (std::size_t away = 1; away < videos.size(); ++away) {
+        add(show->second + away);
+        if (away <= show->second) add(show->second - away);
+    }
+    return beside;
 }
 
 std::optional<Following> FindFollowing(const Place& place, const std::vector<Photon::Addon>& addOns, std::stop_token stop) {

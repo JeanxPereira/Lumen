@@ -63,6 +63,7 @@ void Showing::AskSubtitles(std::vector<Photon::Addon> addOns, std::optional<Chos
 
 void Showing::Release() {
     if (next) next->Release();
+    if (skip) skip->Release();
     av.Release(), tv.Release(), captions.Release(), video.Release();
 }
 

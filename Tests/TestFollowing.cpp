@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 using namespace Lumen;
 
@@ -38,6 +39,10 @@ TEST_CASE("following: the next file of a show, by its season's folders, and none
     CHECK(next(film) == "none");
     CHECK(next(last) == "none");
     CHECK(next(special) == "none");
+    CHECK(SeasonBeside(first, {}) == std::vector<std::filesystem::path>{second});
+    CHECK(SeasonBeside(third, {}).empty());
+    CHECK(SeasonBeside(after, {}) == std::vector<std::filesystem::path>{loose});
+    CHECK(SeasonBeside(film, {}).empty());
     std::filesystem::remove_all(root);
 }
 
