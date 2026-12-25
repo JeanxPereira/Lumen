@@ -9,6 +9,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Lumen::Photon {
@@ -18,6 +19,9 @@ struct Wanted {
     std::vector<Stream> streams = {};    // those that came with what is told of it, or the one that was chosen: no add-on is asked then
     bool fromStart = false;              // not from where it was left
 };
+
+// The episode a series goes on with after `last`, with what is told of it; none when there is none, or it is not out by `now` (NowText).
+std::optional<Film> FilmAfter(const Film& last, const Meta& meta, std::string_view now);
 
 // Whether any of the add-ons may have streams of a title.
 bool Offers(const std::vector<Addon>& addOns, const std::string& type, const std::string& id);

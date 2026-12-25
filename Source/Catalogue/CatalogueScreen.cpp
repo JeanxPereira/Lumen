@@ -1169,11 +1169,7 @@ void CatalogueScreen::DeliverAddOns() {
     std::erase_if(ended_, [&](const Photon::Film& last) {
         const std::shared_ptr<const Photon::Meta> meta = catalogues_.Looked(last.type, last.title);
         if (!meta) return false;
-        if (const Photon::Video* const next = Photon::NextVideo(*meta, last.video, Photon::NowText())) {
-            Photon::Film film = last;
-            film.video = next->id, film.season = next->season, film.episode = next->episode.value_or(0), film.still = next->thumbnail, film.within = !next->streams.empty();
-            model_->after.insert_or_assign(last.Key(), std::move(film)), changed = true;
-        }
+        if (std::optional<Photon::Film> film = Photon::FilmAfter(last, *meta, Photon::NowText())) model_->after.insert_or_assign(last.Key(), std::move(*film)), changed = true;
         return true;
     });
     // More is told of the title shown than its catalogue did.
