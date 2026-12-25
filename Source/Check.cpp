@@ -1,0 +1,142 @@
+// The player looked at without being the user's: LumenCheck <film>.
+//   --dump <png>: its content drawn with no window (GlassierApp/Dump.h: --do, --scale, --settle, --timing). Menus are over the controls there and the
+//       chapters' popover, a window, does not open.
+//   Else in its window, which leaves the focus where it is. --capture <png> writes its picture after a hundred frames (--after <n>), with <png>.popup.png
+//       of a menu or popover in a window of its own and <png>.settings.png of the settings window; --popups gives every menu its window;
+//       --timing prints the frames' times and the film's at the end.
+// Either: --style tv, --dark, --light, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds,
+//   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
+//   settings window, --adaptive has AVKit's glasses follow the film, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
+//   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
+//   --state prints how the film is at the end.
+#include "CommandLine.h"
+#include "Player.h"
+
+#include <Glassier/Material/Recipe/GlassRecipe.h>
+#include <Glassier/Platform/ImageIo.h>
+#include <Glassier/Runtime/Timing.h>
+#include <GlassierApp/App.h>
+#include <GlassierApp/Dump.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+
+namespace {
+
+using namespace Glassier;
+
+double Seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+double Number(const std::string& text) { return std::atof(text.c_str()); }
+
+void PrepareFilm(const App::Arguments& arguments, Lumen::Media& film) {
+    if (const auto rate = arguments.Value("--rate")) film.SetRate(Number(*rate));
+    if (const auto volume = arguments.Value("--volume")) film.SetVolume(Number(*volume));
+    if (arguments.Has("--mute")) film.SetMuted(true);
+    if (const auto track = arguments.Value("--track")) film.SetSoundTrack(static_cast<std::size_t>(std::atoi(track->c_str())));
+    if (const auto shown = arguments.Value("--subtitles")) {
+        if (*shown == "off") film.SetSubtitles(std::nullopt);
+        else film.SetSubtitles(*shown == "on" ? film.SubtitlesToShow() : std::optional<std::size_t>(static_cast<std::size_t>(std::max(std::atoi(shown->c_str()), 0))));
+    }
+    if (const auto look = arguments.Value("--subtitle-style")) Lumen::ShowCaptionStyle(static_cast<Lumen::CaptionStyle>(std::clamp(std::atoi(look->c_str()), 0, 3)));
+    if (const auto at = arguments.Value("--at")) film.Seek(Number(*at));
+    if (arguments.Has("--paused")) film.SetPaused(true);
+    if (!arguments.Has("--tracks")) return;
+    for (const Lumen::SoundTrack& track : film.SoundTracks()) std::fprintf(stderr, "track: '%s' '%s'\n", track.title.c_str(), track.language.c_str());
+    const Components::SubtitleChoices choices = Lumen::SubtitleChoicesOf(film);
+    for (std::size_t i = 0; i < choices.tracks.size(); ++i) std::fprintf(stderr, "subtitles: '%s'%s\n", choices.tracks[i].c_str(), choices.shown == i ? ", shown" : "");
+}
+
+void PrintState(const Lumen::Media& film) {
+    const std::optional<std::size_t> subtitles = Lumen::SubtitleChoicesOf(film).shown;
+    std::fprintf(stderr, "state: %.2f s, %s, rate %g, volume %.3f%s, track %zu, subtitles %s\n", film.Position(), film.Paused() ? "paused" : "playing", film.Rate(), film.Volume(),
+                 film.Muted() ? " muted" : "", film.HeardSoundTrack(), subtitles ? std::to_string(*subtitles).c_str() : "off");
+}
+
+void PreparePlayer(const App::Arguments& arguments, Lumen::Player& player) {
+    if (arguments.Has("--dark") || arguments.Has("--light")) {
+        App::StageChoices run = player.Stage().Choices();
+        run.appearance = arguments.Has("--dark") ? App::AppearanceChoice::Dark : App::AppearanceChoice::Light;
+        player.Stage().Set(run);
+    }
+    // Past 1 it is the increased case (the one Reduce Transparency shares).
+    if (const auto tint = arguments.Value("--glass")) {
+        const float amount = static_cast<float>(Number(*tint));
+        Material::Recipe::SetSystemGlassDiffusion({std::min(amount, 1.0f), amount > 1.0f});
+    }
+    player.SetTvStyle(arguments.Value("--style").value_or("") == "tv");
+    player.Av().SetAdaptive(arguments.Has("--adaptive"));
+    if (arguments.Has("--popups")) player.OpenMenus().SetInWindows();
+    if (const auto lines = arguments.Value("--chapter-scroll")) player.Tv().Chapters().SetScrolled(Number(*lines));
+    if (const auto row = arguments.Value("--chapter-hover")) player.Tv().Chapters().SetHovered(std::atoi(row->c_str()));
+    const std::pair<const char*, Lumen::Panel> panels[] = {
+        {"--speeds", Lumen::Panel::Speeds}, {"--subtitle-menu", Lumen::Panel::Subtitles}, {"--audio", Lumen::Panel::Tracks}, {"--chapters", Lumen::Panel::Chapters}};
+    bool hold = arguments.Has("--controls") || arguments.Has("--context");
+    for (const auto& [flag, panel] : panels)
+        if (arguments.Has(flag)) hold = true, player.Av().OpenPanel(panel), player.Tv().OpenPanel(panel);
+    if (hold) player.Av().Hold(), player.Tv().Hold();
+    if (arguments.Has("--scrub")) player.Tv().HoldScrub();
+    if (arguments.Has("--context")) player.OpenMenu({420.0, 180.0}, false);
+}
+
+void Save(Platform::WindowRenderer& renderer, const std::filesystem::path& png) {
+    Image drawn;
+    std::string failure;
+    if (!renderer.ReadBack(drawn, &failure) || !SavePng(drawn, png.wstring())) std::fprintf(stderr, "LumenCheck: %s was not written: %s\n", png.string().c_str(), failure.c_str());
+}
+
+int RunInWindow(const App::Arguments& arguments, Lumen::Player& player, std::string* error) {
+    App::WindowOptions options;
+    options.activates = false;
+    App::WindowContent content = player.Content();
+    if (const auto named = arguments.Value("--capture")) {
+        const std::filesystem::path png = *named;
+        options.drawsCovered = true;
+        content.layers = [&arguments, &player, png, after = std::atoi(arguments.Value("--after").value_or("100").c_str()), draw = content.layers, frames = 0](Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, Appearance appearance,
+                                                                           std::string* why) mutable {
+            if (++frames == after) {
+                if (Platform::WindowRenderer* const popup = arguments.Has("--popups") || arguments.Has("--chapters") ? player.Host()->PopupRenderer(0, why) : nullptr)
+                    Save(*popup, std::filesystem::path(png).replace_extension(".popup.png"));
+                Save(renderer, png);
+            }
+            return draw(renderer, parent, body, scale, appearance, why);
+        };
+        // The frames come though nothing moves.
+        content.moving = [] { return true; };
+    }
+    if (const auto pane = arguments.Value("--settings")) {
+        if (const auto png = arguments.Value("--capture")) player.Settings().Capture(std::filesystem::path(*png).replace_extension(".settings.png"));
+        player.Settings().Open(false, *pane);
+    }
+    const double began = Seconds();
+    const int code = player.Run(std::move(options), std::move(content), error);
+    if (arguments.Has("--timing")) {
+        std::fprintf(stderr, "Lumen: the film was at %.2f s after %.2f s, at a speed of %g\n", player.Film().Position(), Seconds() - began, player.Film().Rate());
+        Timing::PrintTable(stderr);
+    }
+    return code;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const App::Arguments arguments(argc, argv);
+    const auto film = Lumen::FileArgument(argc, argv);
+    const std::filesystem::path assets = Lumen::FindAssets();
+    if (!film || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
+    Timing::SetEnabled(arguments.Has("--timing"));
+    std::string error;
+    const std::unique_ptr<Lumen::Player> player = Lumen::Player::Open(*film, assets, &error);
+    if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
+    PrepareFilm(arguments, player->Film());
+    PreparePlayer(arguments, *player);
+    std::fflush(stderr);
+    const int code = arguments.Value("--dump") ? App::DumpContent(arguments, assets, player->Content(), player->Body(), "LumenCheck") : RunInWindow(arguments, *player, &error);
+    if (arguments.Has("--state")) PrintState(player->Film());
+    if (code != 0) std::fprintf(stderr, "LumenCheck: %s\n", error.c_str());
+    return code;
+}

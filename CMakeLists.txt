@@ -20,9 +20,16 @@ add_subdirectory("${GLASSIER_DIR}" Glassier EXCLUDE_FROM_ALL)
 
 include(CMake/FFmpeg.cmake)
 
-add_executable(Lumen WIN32
-    Source/Main.cpp
+# The player, for the program and its check.
+add_library(LumenPlayer STATIC
     Source/Captions.cpp
+    Source/Player.cpp
+    Source/Controls/AvControls.cpp
+    Source/Controls/ChaptersPopover.cpp
+    Source/Controls/Menus.cpp
+    Source/Controls/Style.cpp
+    Source/Controls/Targets.cpp
+    Source/Controls/TvControls.cpp
     Source/Media/ChapterPictures.cpp
     Source/Media/Media.cpp
     Source/Media/SubtitleStream.cpp
@@ -30,24 +37,36 @@ add_executable(Lumen WIN32
     Source/Video/ToneMap.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
-    target_sources(Lumen PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
-    # A program without a console keeps the portable main.
-    target_link_options(Lumen PRIVATE -Wl,/ENTRY:mainCRTStartup)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
 else()
-    target_sources(Lumen PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
 endif()
-target_include_directories(Lumen PRIVATE Source)
-target_link_libraries(Lumen PRIVATE GlassierApp FFmpeg)
+target_include_directories(LumenPlayer PUBLIC Source)
+target_link_libraries(LumenPlayer PUBLIC GlassierApp FFmpeg)
 # Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
-target_compile_definitions(Lumen PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
+target_compile_definitions(LumenPlayer PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
+glassier_target_warnings(LumenPlayer)
+glassier_kernels(LumenPlayer SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
+
+add_executable(Lumen WIN32 Source/Main.cpp)
+target_link_libraries(Lumen PRIVATE LumenPlayer)
 glassier_target_warnings(Lumen)
 glassier_program(Lumen)
-glassier_kernels(Lumen SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
+if(WIN32)
+    # A program without a console keeps the portable main.
+    target_link_options(Lumen PRIVATE -Wl,/ENTRY:mainCRTStartup)
+endif()
 ffmpeg_copy_runtime(Lumen)
+
+# What looks at it, for the bench: it stays in the build tree.
+add_executable(LumenCheck Source/Check.cpp)
+target_link_libraries(LumenCheck PRIVATE LumenPlayer)
+glassier_target_warnings(LumenCheck)
+ffmpeg_copy_runtime(LumenCheck)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestSubtitles.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
+add_executable(LumenTests Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)
