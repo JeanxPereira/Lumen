@@ -5,6 +5,7 @@
 #include "Media/Card.h"
 #include "Media/Kinds.h"
 #include "Pace.h"
+#include "Photon/AddOnsPane.h"
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/GroupedForm.h>
@@ -134,7 +135,13 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
     own.enclosureLight = {0.0f, 122 / 255.0f, 1.0f, 1.0f}, own.enclosureDark = {10 / 255.0f, 132 / 255.0f, 1.0f, 1.0f};
     own.detail = [this] { return Runtime::Element(PlayerPane{tvStyle_, [this] { Redraw(); }, [this] { ReadFolders(); }}); };
     panes.push_back(std::move(own));
+    App::SidebarPane addOns;
+    addOns.title = "Add-ons", addOns.symbol = "puzzlepiece.extension.fill";
+    addOns.enclosureLight = {88 / 255.0f, 86 / 255.0f, 214 / 255.0f, 1.0f}, addOns.enclosureDark = {94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 1.0f};
+    addOns.detail = [this] { return Runtime::Element(Photon::AddOnsPane{addOns_.get()}); };
+    panes.push_back(std::move(addOns));
     settings_ = std::make_unique<App::SettingsWindow>(assets_, stage_, std::move(panes));
+    addOns_ = std::make_unique<Photon::AddOns>([this] { settings_->Refresh(); });
 }
 
 // The settings window's thread and those that open films call the player: they are done with it before it goes.

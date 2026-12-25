@@ -4,6 +4,7 @@
 // the same window; the library keeps where each was left. Without a film it shows the start screen (Start/StartScreen.h).
 #include "Controls/Menus.h"
 #include "Library.h"
+#include "Photon/AddOns.h"
 #include "Catalogue/CatalogueScreen.h"
 #include "Showing.h"
 #include "Start/StartScreen.h"
@@ -62,6 +63,7 @@ public:
     Media& Film() { return *showing_->media; }
     Glassier::App::Stage& Theme() { return *stage_; }
     Glassier::App::SettingsWindow& Settings() { return *settings_; }
+    Photon::AddOns& AddOns() { return *addOns_; }
     Glassier::Platform::WindowHost* Host() const { return host_; }
     AvControls& Av() { return showing_->av; }
     TvControls& Tv() { return showing_->tv; }
@@ -120,6 +122,7 @@ private:
     std::shared_ptr<std::atomic<bool>> tvStyle_ = std::make_shared<std::atomic<bool>>(false);   // the settings window's thread writes it too
     std::shared_ptr<Glassier::App::Stage> stage_ = std::make_shared<Glassier::App::Stage>();
     std::unique_ptr<Glassier::App::SettingsWindow> settings_;
+    std::unique_ptr<Photon::AddOns> addOns_;      // after the window it tells of its changes
     Glassier::Platform::PressPhases phases_;
     mutable std::mutex mutex_;
     Glassier::Platform::WindowHost* host_ = nullptr;

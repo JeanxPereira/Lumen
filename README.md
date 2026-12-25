@@ -21,6 +21,9 @@ cmake --build --preset windows-release
 `%LOCALAPPDATA%\LumenBuild`. `LumenCheck <file>`, which stays there, looks at the player: pictures of it with no window, a script of clicks,
 times (`Source/Check.cpp` lists what it takes).
 
+`ctest --preset windows-release` runs the tests; those of the add-ons over the network need Node, and `-LE internet` leaves out what asks
+servers that are not the test's own. The key in `Tests/TestAddon` is of a certificate made to be refused: it protects nothing.
+
 On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.
 
 ## State
@@ -35,6 +38,9 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 - Posters, backdrops, logos and what is told of a title come from the files beside it, named as Kodi and Jellyfin name them:
   `Film-poster.jpg`, `Film-fanart.jpg`, `Film-clearlogo.png` and `Film.nfo`; in a folder of its own `poster.jpg`, `fanart.jpg`,
   `clearlogo.png`, `movie.nfo` or `tvshow.nfo`; `Episode-thumb.jpg` and `Episode.nfo`. Without them the pictures are the film's own.
+- Photon, the add-ons (`Source/Photon`): servers that answer Stremio's protocol; none of their code runs here. Settings has them in the
+  person's order, each on or off, and adds one by its address, which is shown nowhere since it can hold a key. Cinemeta is there from the
+  start, off. What they offer is not in the library yet, nor played.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and

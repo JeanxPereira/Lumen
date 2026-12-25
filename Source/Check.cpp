@@ -11,6 +11,7 @@
 //   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
 //   --start stage|shelf|light: no film, the start screen (it writes that choice); --start library: the catalogue; --leave puts the film away for it.
 //   --drag <file> holds a file over the window, --drop <file> lets it go there.
+//   --add-on <address> asks an add-on who it is, as the Add-ons pane does (--settings Add-ons shows it); it is not kept.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
 #include "Player.h"
@@ -110,6 +111,7 @@ int RunInWindow(const App::Arguments& arguments, Lumen::Player& player, std::str
         // The frames come though nothing moves.
         content.moving = [] { return true; };
     }
+    if (const auto address = arguments.Value("--add-on")) player.AddOns().Look(*address);
     if (const auto pane = arguments.Value("--settings")) {
         if (const auto png = arguments.Value("--capture")) player.Settings().Capture(std::filesystem::path(*png).replace_extension(".settings.png"));
         player.Settings().Open(false, *pane);
