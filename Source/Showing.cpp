@@ -22,11 +22,11 @@ constexpr Size kSoundBody{480.0, 270.0};   // a sound alone
 
 } // namespace
 
-Showing::Showing(std::shared_ptr<Media> film, std::filesystem::path from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw)
-    : media(std::move(film)), file(std::move(from)), captions(media, assets), av(media, menus, assets), tv(media, menus, assets) {
-    // The chapters' pictures, decoded beside the playing, at twice the list's thumbnail.
-    if (!media->Chapters().empty() && media->HasVideo())
-        tv.Chapters().SetPictures(std::make_shared<ChapterPictures>(file, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)),
+Showing::Showing(std::shared_ptr<Media> film, Place from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw)
+    : media(std::move(film)), place(std::move(from)), captions(media, assets), av(media, menus, assets), tv(media, menus, assets) {
+    // The chapters' pictures, decoded beside the playing, at twice the list's thumbnail. A server may refuse a second connection.
+    if (!place.Remote() && !media->Chapters().empty() && media->HasVideo())
+        tv.Chapters().SetPictures(std::make_shared<ChapterPictures>(place.file, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)),
                                                                     static_cast<int>(std::lround(Components::TvChapterThumbnail.height * 2.0)), std::move(redraw)));
 }
 
@@ -36,12 +36,13 @@ Showing::~Showing() { tv.Chapters().SetPictures(nullptr); }
 Size Showing::Body() const {
     if (!media->HasVideo()) return kSoundBody;
     const Size picture{static_cast<double>(media->DisplayWidth()), static_cast<double>(media->DisplayHeight())};
+    if (picture.width <= 0.0 || picture.height <= 0.0) return kLargestBody;
     const double k = std::min({1.0, kLargestBody.width / picture.width, kLargestBody.height / picture.height});
     return {std::round(picture.width * k), std::round(picture.height * k)};
 }
 
 Seen Showing::Now() const {
-    return {PathText(file), NameOf(*media, file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false};
+    return {PathText(place.file), NameOf(*media, place.file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false};
 }
 
 void Showing::TakeUp(const Seen& seen) {

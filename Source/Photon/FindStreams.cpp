@@ -1,0 +1,86 @@
+#include "Photon/FindStreams.h"
+
+#include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <utility>
+
+namespace Lumen::Photon {
+
+namespace {
+
+bool Any(const std::vector<Stream>& streams) { return std::ranges::any_of(streams, &Stream::Playable); }
+
+} // namespace
+
+bool Offers(const std::vector<Addon>& addOns, const std::string& type, const std::string& id) {
+    return std::ranges::any_of(addOns, [&](const Addon& each) { return each.manifest.Supports({"stream", type, id, {}}); });
+}
+
+FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted, std::stop_token stop, std::chrono::milliseconds grace) {
+    std::vector<std::optional<StreamsAnswer>> answers(addOns.size());
+    if (!wanted.streams.empty()) {
+        answers.assign(1, StreamsAnswer {0, {}, wanted.streams});
+    } else {
+        std::mutex mutex;
+        std::condition_variable_any changed;
+        std::stop_source enough;
+        const std::stop_callback given(stop, [&] { enough.request_stop(); });
+        // Whether one has it, and every one before it has answered. Under the mutex.
+        const auto found = [&] { return std::ranges::any_of(answers, [](const auto& each) { return each && Any(each->streams); }); };
+        const auto decided = [&] {
+            for (std::size_t i = 0; i < addOns.size(); ++i) {
+                if (!addOns[i].manifest.Supports({"stream", wanted.type, wanted.video, {}})) continue;
+                if (!answers[i]) return false;
+                if (Any(answers[i]->streams)) return true;
+            }
+            return false;
+        };
+        std::jthread late([&](std::stop_token over) {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (changed.wait(lock, over, found) && !changed.wait_for(lock, over, grace, decided) && !over.stop_requested()) enough.request_stop();
+        });
+        AskStreams(addOns, wanted.type, wanted.video, enough.get_token(), [&](StreamsAnswer answer) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            const std::size_t at = answer.addon;
+            answers[at] = std::move(answer);
+            if (decided()) enough.request_stop();
+            changed.notify_all();
+        });
+    }
+    FoundStreams result;
+    bool offered = false, torrents = false, answered = false;
+    for (const std::optional<StreamsAnswer>& each : answers) {
+        if (!each) continue;
+        answered = answered || !each->failure || each->failure.fault == Fault::NotFound;
+        for (const Stream& stream : each->streams) {
+            offered = true, torrents = torrents || stream.kind == Stream::Kind::Torrent;
+            if (stream.Playable()) result.streams.push_back(stream);
+        }
+    }
+    if (!result.streams.empty()) return result;
+    result.why = torrents   ? "Your add-ons only have it as a torrent, which Lumen does not play."
+                 : offered  ? "Your add-ons only have it on another site or app."
+                 : answered ? "None of your add-ons has it."
+                            : "Your add-ons did not answer.";
+    return result;
+}
+
+std::string InWords(const Failure& failure) {
+    switch (failure.fault) {
+    case Fault::None:
+    case Fault::Cancelled: return {};
+    case Fault::TimedOut: return "The server did not answer in time.";
+    case Fault::NotFound: return "The server no longer has it.";
+    case Fault::Refused: return "The server refused it: its link may have expired.";
+    case Fault::Server: return "The server has a problem of its own.";
+    case Fault::TooLarge:
+    case Fault::Unreadable: return "What the server sent is not a film.";
+    case Fault::Network: break;
+    }
+    return "The connection to the server was lost or refused.";
+}
+
+} // namespace Lumen::Photon

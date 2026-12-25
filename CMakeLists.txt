@@ -24,6 +24,7 @@ include(CMake/FFmpeg.cmake)
 add_library(LumenPlayer STATIC
     Source/Captions.cpp
     Source/Library.cpp
+    Source/NetworkNote.cpp
     Source/Player.cpp
     Source/Catalogue/Artwork.cpp
     Source/Catalogue/Catalogue.cpp
@@ -36,6 +37,8 @@ add_library(LumenPlayer STATIC
     Source/Photon/AddOnsPane.cpp
     Source/Photon/Catalogues.cpp
     Source/Photon/Client.cpp
+    Source/Photon/FilmAhead.cpp
+    Source/Photon/FindStreams.cpp
     Source/Photon/Kept.cpp
     Source/Photon/Network.cpp
     Source/Photon/Protocol.cpp
@@ -96,7 +99,7 @@ target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
 add_test(NAME LumenTests COMMAND LumenTests)
 
 # The add-ons: what is read of them, and asked over the network of a server of the test's own, which needs Node.
-add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp)
+add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp)
 target_include_directories(PhotonTests PRIVATE Source)
 target_link_libraries(PhotonTests PRIVATE GlassierApp FFmpeg doctest::doctest_with_main)
 glassier_target_warnings(PhotonTests)
@@ -122,7 +125,7 @@ if(NODE)
         DEPENDS Tests/TestAddon/clip.srt VERBATIM)
     add_custom_target(Clips DEPENDS "${CLIPS}/clip.mp4")
     add_dependencies(PhotonTests Clips)
-    foreach(suite client network add-ons-server catalogues)
+    foreach(suite client network add-ons-server catalogues films)
         add_test(NAME photon-${suite} COMMAND "${NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAddon/Run.mjs" "${CLIPS}" $<TARGET_FILE:PhotonTests> --test-suite=${suite})
         set_tests_properties(photon-${suite} PROPERTIES TIMEOUT 60)
     endforeach()

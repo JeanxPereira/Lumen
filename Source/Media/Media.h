@@ -3,6 +3,7 @@
 // A film being played: its file read and decoded on a thread of its own (FFmpeg), its sound sent out, its pictures handed over by
 // the sound's clock.
 
+#include "Media/Place.h"
 #include "Media/Subtitles.h"
 #include "Video/ToneMap.h"
 
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -60,8 +62,9 @@ struct Chapter {
 
 class Media {
 public:
-    // Null and *error when the file cannot be opened or has neither picture nor sound that FFmpeg decodes.
-    static std::unique_ptr<Media> Open(const std::filesystem::path& file, std::string* error);
+    // Null and *error when the film cannot be opened or has neither picture nor sound that FFmpeg decodes. An address may take long: `stop`
+    // gives up its opening, and does nothing to a film that is open once it is another opening's.
+    static std::unique_ptr<Media> Open(const Place& place, std::stop_token stop, std::string* error);
     virtual ~Media() = default;
 
     // Starts the decoding, the picture's on `device` when it can be. Once, before the first Frame.
@@ -91,7 +94,8 @@ public:
     virtual std::vector<Chapter> Chapters() const = 0;
     // The file's title tag; empty without one.
     virtual std::string Title() const = 0;
-    // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
+    // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture, and
+    // until the first one when only it says its size.
     virtual int DisplayWidth() const = 0;
     virtual int DisplayHeight() const = 0;
     // The file's length in seconds; 0 when it does not say.
@@ -107,6 +111,11 @@ public:
     virtual void SetRate(double rate) = 0;
     virtual double Rate() const = 0;
     virtual bool Ended() const = 0;
+    // For how many seconds the playing has stood still for the network to bring more; 0 when it does not.
+    virtual double Waiting() const = 0;
+    // Why the network brings no more, for the person; empty when it does. The film is then paused where it was, and playing it or a seek
+    // tries again.
+    virtual std::string Lost() const = 0;
     // Where the playing is, in seconds from the file's start.
     virtual double Position() const = 0;
     // The picture for now: the latest whose time has come. Null before the first one is decoded.

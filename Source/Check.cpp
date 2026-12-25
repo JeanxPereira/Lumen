@@ -4,6 +4,7 @@
 //   Else in its window, which leaves the focus where it is. --capture <png> writes its picture after a hundred frames (--after <n>), with <png>.popup.png
 //       of a menu or popover in a window of its own and <png>.settings.png of the settings window; --popups gives every menu its window;
 //       --timing prints the frames' times and the film's at the end.
+//   --address <url> plays what is there, as a film of an add-on's, in place of a file.
 // Either: --style tv, --dark, --light, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds,
 //   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
@@ -132,10 +133,11 @@ int main(int argc, char** argv) {
     const auto film = Lumen::FileArgument(argc, argv);
     const std::filesystem::path assets = Lumen::FindAssets();
     const auto start = arguments.Value("--start");
-    if ((!film && !start) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
+    const auto address = arguments.Value("--address");
+    if ((!film && !start && !address) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
+    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(address ? Lumen::Place{{}, {*address, {}}, "From an address"} : Lumen::Place{.file = *film}, assets, arguments.Has("--remember"), &error);
     if (start == "library") player->Browse(true);
     else if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;

@@ -4,7 +4,7 @@
 // films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves, from what
 // lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves.
 //
-// Open seams: AddOnPlay (a title of an add-on's that is not in the folders is told of and does not play yet), ShelfPan (a shelf turns by its arrows
+// Open seams: AddOnResume (where an add-on's film was left is not kept), StreamChoice (the first stream that opens is played), ShelfPan (a shelf turns by its arrows
 // alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read),
 // BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
 #include "Catalogue/Folders.h"
@@ -13,6 +13,7 @@
 #include "Media/Stills.h"
 #include "Photon/AddOns.h"
 #include "Photon/Catalogues.h"
+#include "Photon/FindStreams.h"
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/HostingView.h>
@@ -39,6 +40,8 @@ class CatalogueScreen {
 public:
     struct Actions {
         std::function<void(const std::filesystem::path&, bool fromStart)> open;
+        std::function<void(Photon::Wanted)> openTold;                      // a film of an add-on's
+        std::function<void()> giveUp;                                      // which is no longer wanted
         std::function<void()> addFolder;                                   // the folder dialog
         std::function<void(Glassier::Components::MenuRequest)> menu;
         std::function<void()> redraw;                                      // a frame wanted, from any thread
@@ -53,6 +56,9 @@ public:
     void Show(std::vector<Seen> films);
     // The folders read again, and the add-ons asked, on threads.
     void Read();
+    // The add-on's film that was asked for is not opened any more; `why`, for the person: empty when it did open or is not wanted.
+    void Refused(std::string why);
+    void GiveUp();
     void SetTitleBar(double height);
     bool Update(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
     void Release();
@@ -67,6 +73,7 @@ public:
 private:
     void Deliver();
     void DeliverAddOns();
+    void PlayTold(const std::string& video);
 
     std::filesystem::path assets_;
     Actions actions_;

@@ -19,20 +19,21 @@ namespace Lumen {
 
 struct Showing {
     // `redraw` asks for a frame, from any thread.
-    Showing(std::shared_ptr<Media> film, std::filesystem::path from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw);
+    Showing(std::shared_ptr<Media> film, Place from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw);
     ~Showing();
     Showing(const Showing&) = delete;
     Showing& operator=(const Showing&) = delete;
 
     // The window's size for it: the picture's, no larger than 1280 by 720.
     Glassier::Size Body() const;
-    // The film as the library keeps it now, and taken up as it was left.
+    // A file as the library keeps it now, and taken up as it was left. A film from an address is not kept (open seam: what names it is not its
+    // address, which expires).
     Seen Now() const;
     void TakeUp(const Seen& seen);
     void Release();
 
     std::shared_ptr<Media> media;
-    std::filesystem::path file;
+    Place place;
     VideoLayer video;
     Captions captions;
     AvControls av;

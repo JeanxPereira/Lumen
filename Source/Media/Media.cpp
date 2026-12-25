@@ -4,6 +4,8 @@
 #include "Media/Card.h"
 #include "Media/FrameLight.h"
 #include "Media/SubtitleStream.h"
+#include "Photon/FilmAhead.h"
+#include "Photon/FindStreams.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -54,6 +56,8 @@ constexpr int kCardPictures = 16;
 constexpr std::size_t kCardPicturesMost = 12;
 // The cues of a track of pictures that stay in memory, about the playing's place.
 constexpr std::size_t kSubtitlePictures = 24;
+// What has to have come of a film from the network before it plays, at its start and after it stood still.
+constexpr double kBeforePlaying = 2.0;
 
 class Film final : public Media {
 public:
@@ -72,25 +76,44 @@ public:
         DropTempo();
         if (video_ != nullptr) avcodec_free_context(&video_);
         if (sound_ != nullptr) avcodec_free_context(&sound_);
-        if (file_ != nullptr) avformat_close_input(&file_);
+        if (ahead_) std::thread([ahead = std::move(ahead_)] {}).detach();   // it may wait for the network a moment more
+        else if (file_ != nullptr) avformat_close_input(&file_);
         if (card_ != nullptr) av_buffer_unref(&card_);
     }
 
-    bool Start(const std::filesystem::path& path, std::string* error) {
-        const std::u8string name = path.u8string();
-        int code = avformat_open_input(&file_, reinterpret_cast<const char*>(name.c_str()), nullptr, nullptr);
-        if (code < 0) return Fail(error, Failure("the file did not open", code));
-        code = avformat_find_stream_info(file_, nullptr);
-        if (code < 0) return Fail(error, Failure("the file's streams were not found", code));
+    bool Start(const Place& place, std::stop_token stop, std::string* error) {
+        if (place.Remote()) {
+            Photon::Failure failure;
+            std::unique_ptr<Photon::RemoteFilm> film = Photon::RemoteFilm::Open(place.address, std::move(stop), &failure);
+            if (!film) return Fail(error, Photon::InWords(failure));
+            ahead_ = std::make_unique<Photon::FilmAhead>(std::move(film));
+            file_ = ahead_->Format();
+        } else {
+            const std::u8string name = place.file.u8string();
+            int code = avformat_open_input(&file_, reinterpret_cast<const char*>(name.c_str()), nullptr, nullptr);
+            if (code < 0) return Fail(error, Failure("the file did not open", code));
+            code = avformat_find_stream_info(file_, nullptr);
+            if (code < 0) return Fail(error, Failure("the file's streams were not found", code));
+        }
+        for (unsigned i = 0; i < file_->nb_streams; ++i) bases_.push_back(av_q2d(file_->streams[i]->time_base));
+        if (const AVDictionaryEntry* entry = av_dict_get(file_->metadata, "title", nullptr, 0); entry != nullptr) title_ = entry->value;
+        if (ahead_ && !place.name.empty()) title_ = place.name;
         // The picture's decoder is opened at Begin, when the window's device is known.
         const AVCodec* pictures = nullptr;
         videoIndex_ = av_find_best_stream(file_, AVMEDIA_TYPE_VIDEO, -1, -1, &pictures, 0);
         if (pictures == nullptr) videoIndex_ = -1;
-        soundIndex_ = OpenStream(AVMEDIA_TYPE_AUDIO, &sound_, {});
+        // Every quality of a playlist is a program with streams of its own: the sound is the picture's, and the others are not fetched.
+        const AVProgram* const program = ahead_ && videoIndex_ >= 0 ? av_find_program_from_stream(file_, nullptr, videoIndex_) : nullptr;
+        const auto other = [&](unsigned stream) {
+            return program != nullptr && std::find(program->stream_index, program->stream_index + program->nb_stream_indexes, stream) == program->stream_index + program->nb_stream_indexes;
+        };
+        for (unsigned i = 0; ahead_ && i < file_->nb_streams; ++i)
+            if (const AVMediaType kind = file_->streams[i]->codecpar->codec_type; static_cast<int>(i) != videoIndex_ && (kind != AVMEDIA_TYPE_AUDIO || other(i))) file_->streams[i]->discard = AVDISCARD_ALL;
+        soundIndex_ = OpenStream(AVMEDIA_TYPE_AUDIO, &sound_, {}, -1, ahead_ ? videoIndex_ : -1);
         // The sound tracks a decoder exists for, in the file's order; the others' packets are not read.
         for (unsigned i = 0; i < file_->nb_streams; ++i) {
             const AVStream* stream = file_->streams[i];
-            if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO || avcodec_find_decoder(stream->codecpar->codec_id) == nullptr) continue;
+            if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO || other(i) || avcodec_find_decoder(stream->codecpar->codec_id) == nullptr) continue;
             if (static_cast<int>(i) == soundIndex_) heard_ = asked_ = tracks_.size();
             else file_->streams[i]->discard = AVDISCARD_ALL;
             const auto tag = [&](const char* key) {
@@ -99,15 +122,15 @@ public:
             };
             tracks_.push_back({static_cast<int>(i), {tag("title"), tag("language")}});
         }
-        if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, "Media: the file has neither a picture nor a sound that can be decoded");
+        if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, ahead_ ? "What the server sent has neither a picture nor a sound that Lumen plays." : "Media: the file has neither a picture nor a sound that can be decoded");
         // The subtitles: the files beside the film, read whole, then the file's own streams, read as they pass.
-        for (SubtitleFile& beside : SubtitleFilesOf(path)) {
+        for (SubtitleFile& beside : ahead_ ? std::vector<SubtitleFile>() : SubtitleFilesOf(place.file)) {
             SubtitleCues cues = ReadSubtitleFile(beside.path);
             if (cues.Count() > 0) captions_.push_back({-1, std::move(beside.track), nullptr, std::move(cues)});
         }
         for (unsigned i = 0; i < file_->nb_streams; ++i) {
             AVStream* stream = file_->streams[i];
-            if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE) continue;
+            if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE || other(i)) continue;
             stream->discard = AVDISCARD_ALL;
             const AVCodecParameters* const picture = videoIndex_ >= 0 ? file_->streams[videoIndex_]->codecpar : nullptr;
             std::unique_ptr<SubtitleDecoder> decoder = SubtitleDecoder::Open(stream, picture != nullptr ? picture->width : 0, picture != nullptr ? picture->height : 0);
@@ -151,6 +174,12 @@ public:
             file_->streams[videoIndex_]->discard = AVDISCARD_ALL;
             videoIndex_ = -1;
         }
+        if (ahead_) {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            // A seek asked for before the start has it all to itself.
+            if (!seek_) ahead_->Go(std::nullopt);
+            waiting_ = Now();
+        }
         thread_ = std::thread([this] { Read(); });
     }
 
@@ -168,6 +197,7 @@ public:
     void SetPaused(bool paused) override {
         std::lock_guard<std::mutex> lock(mutex_);
         Clock();
+        if (!paused) Again();
         paused_ = paused;
         if (audio_) audio_->SetPaused(paused);
     }
@@ -179,7 +209,9 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             const double most = duration_ > 0.0 ? duration_ : seconds;
+            if (Again()) paused_ = false;
             seek_ = start_ + std::clamp(seconds, 0.0, std::max(0.0, most));
+            if (audio_) audio_->SetPaused(paused_);
         }
         room_.notify_all();
     }
@@ -192,9 +224,14 @@ public:
         }
         return chapters;
     }
-    std::string Title() const override {
-        const AVDictionaryEntry* entry = av_dict_get(file_->metadata, "title", nullptr, 0);
-        return entry != nullptr ? entry->value : "";
+    std::string Title() const override { return title_; }
+    double Waiting() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return waiting_ ? std::max(Now() - *waiting_, 1e-3) : 0.0;
+    }
+    std::string Lost() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return lost_;
     }
     std::vector<SoundTrack> SoundTracks() const override {
         std::vector<SoundTrack> tracks;
@@ -289,7 +326,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (pictures_.empty()) return std::nullopt;
         if (!shown_ || fresh_) return 0.0;
-        if (paused_) return std::nullopt;
+        if (paused_ || waiting_) return std::nullopt;
         return std::max(0.0, pictures_.front()->seconds - const_cast<Film*>(this)->Clock()) / rate_;
     }
 
@@ -300,9 +337,9 @@ private:
     }
 
     // The best stream of a kind with its decoder open; -1 when there is none.
-    int OpenStream(AVMediaType kind, AVCodecContext** context, const CardDevice& device, int wanted = -1) {
+    int OpenStream(AVMediaType kind, AVCodecContext** context, const CardDevice& device, int wanted = -1, int beside = -1) {
         const AVCodec* codec = nullptr;
-        const int index = av_find_best_stream(file_, kind, wanted, -1, &codec, 0);
+        const int index = av_find_best_stream(file_, kind, wanted, beside, &codec, 0);
         if (index < 0 || codec == nullptr) return -1;
         AVCodecContext* made = avcodec_alloc_context3(codec);
         if (made == nullptr) return -1;
@@ -355,10 +392,34 @@ private:
     // The frames of sound that wait. Under the mutex.
     std::size_t Sound() const { return (ring_.size() - ringRead_) / Audio::kChannels; }
 
+    // What was lost is asked for again, from where the film stands. Under the mutex. False when nothing was lost.
+    bool Again() {
+        if (lost_.empty()) return false;
+        if (!seek_) seek_ = Where();
+        lost_.clear();
+        return true;
+    }
+    // The decoding thread's, under the mutex: whether the playing stands still for the network, or was lost by it, once what was read is
+    // shown and heard.
+    void Await() {
+        const bool dry = audio_ && soundIndex_ >= 0 ? Sound() == 0 : pictures_.empty() || (pictures_.size() == 1 && pictures_.front()->seconds <= Clock());
+        if (!losing_.empty()) {
+            if (!dry) return;
+            Clock();
+            lost_ = std::exchange(losing_, {}), paused_ = true, waiting_.reset();
+            if (audio_) audio_->SetPaused(true);
+            return;
+        }
+        const Photon::FilmAhead::Waiting has = ahead_->Has();
+        if (waiting_ && (has.all || has.seconds >= kBeforePlaying)) Clock(), waiting_.reset();
+        else if (!waiting_ && !done_ && lost_.empty() && !has.all && has.packets == 0 && dry) Clock(), waiting_ = Now();
+    }
+
     // Where the film is, in the file's time, or will be once a seek on its way is done. Under the mutex, as Clock.
     double Where() { return seek_ ? *seek_ : landing_ ? *landing_ : Clock(); }
     double Clock() {
         const double now = Now();
+        if (waiting_) return clockAt_ = now, clock_;
         if (audio_) {
             // By the device's play head from the first sound's time; when the sound is over, the steady clock goes on from there.
             const bool over = done_ && Sound() == 0;
@@ -397,6 +458,7 @@ private:
     // The audio thread's: what waits, up to `frames`.
     std::size_t Pull(float* out, std::size_t frames) {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (waiting_) return 0;
         const std::size_t had = std::min(frames, Sound());
         const float gain = muted_ ? 0.0f : volume_.load();
         const float* in = ring_.data() + ringRead_;
@@ -414,16 +476,19 @@ private:
     void Read() {
         AVPacket* packet = av_packet_alloc();
         AVFrame* frame = av_frame_alloc();
-        bool over = false;   // the file's end was read: the thread waits for a seek
+        bool over = false;   // the file's end was read, or the connection lost: the thread waits for a seek
+        bool dry = false;    // the network has brought no more: it is looked at again in a moment
         for (;;) {
             std::optional<double> seek;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
                 room_.wait_for(lock, std::chrono::milliseconds(10), [&] {
                     DropPassed();
-                    return stop_ || seek_ || (!over && !Full());
+                    return stop_ || seek_ || (!over && !dry && !Full());
                 });
                 if (stop_) break;
+                dry = false;
+                if (ahead_) Await();
                 seek = std::exchange(seek_, std::nullopt);
                 if (seek) landing_ = seek;
                 if (!seek && (over || Full())) continue;
@@ -433,7 +498,21 @@ private:
                 over = false;
                 continue;
             }
-            if (av_read_frame(file_, packet) < 0) {
+            using Got = Photon::FilmAhead::Got;
+            Photon::Failure failure;
+            const Got got = ahead_ ? ahead_->Take(packet, &failure) : av_read_frame(file_, packet) < 0 ? Got::End : Got::Packet;
+            if (got == Got::Nothing) {
+                dry = true;
+                continue;
+            }
+            if (got == Got::Failed) {
+                over = true;
+                std::lock_guard<std::mutex> lock(mutex_);
+                losing_ = Photon::InWords(failure);
+                if (losing_.empty()) losing_ = Photon::InWords({Photon::Fault::Network, {}});
+                continue;
+            }
+            if (got == Got::End) {
                 if (video_ != nullptr) Decode(video_, nullptr, frame, true);
                 if (sound_ != nullptr) Decode(sound_, nullptr, frame, false);
                 over = true;
@@ -456,6 +535,7 @@ private:
     // clock set there. Pictures and sound before `to` are decoded and not kept.
     void Jump(double to) {
         // Another sound track was chosen: its decoder takes the place of the one that was heard.
+        if (ahead_) ahead_->Halt();
         std::size_t asked;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -478,7 +558,8 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             ReadCaptions();
         }
-        av_seek_frame(file_, -1, static_cast<std::int64_t>(to * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
+        if (ahead_) ahead_->Go(to);
+        else av_seek_frame(file_, -1, static_cast<std::int64_t>(to * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
         if (video_ != nullptr) avcodec_flush_buffers(video_);
         if (sound_ != nullptr) avcodec_flush_buffers(sound_);
         if (resample_ != nullptr) swr_free(&resample_);
@@ -496,6 +577,8 @@ private:
         landing_.reset();
         anchored_ = true, done_ = false, fresh_ = true;
         rate_ = rateAsked_;
+        losing_.clear();
+        if (ahead_) waiting_ = Now();
     }
 
     // Which streams of subtitles are read: every one of texts, of pictures the shown one alone. Before the thread or on it, under the mutex.
@@ -530,7 +613,7 @@ private:
 
     double SecondsOf(const AVFrame* frame, int stream, double fallback) const {
         if (frame->best_effort_timestamp == AV_NOPTS_VALUE) return fallback;
-        return static_cast<double>(frame->best_effort_timestamp) * av_q2d(file_->streams[stream]->time_base);
+        return static_cast<double>(frame->best_effort_timestamp) * bases_[static_cast<std::size_t>(stream)];
     }
 
     // A picture in a layout the kernel does not take (more than 8 bits, 4:2:2, 4:4:4, RGB), made 4:2:0 on the CPU, in `to`: 8 bits a
@@ -620,8 +703,9 @@ private:
 
     void Queue(const AVFrame* frame, std::shared_ptr<VideoFrame> picture) {
         picture->seconds = lastPicture_ = SecondsOf(frame, videoIndex_, lastPicture_ + pictureStep_);
-        if (frame->duration > 0) pictureStep_ = static_cast<double>(frame->duration) * av_q2d(file_->streams[videoIndex_]->time_base);
+        if (frame->duration > 0) pictureStep_ = static_cast<double>(frame->duration) * bases_[static_cast<std::size_t>(videoIndex_)];
         if (picture->seconds + pictureStep_ <= from_) return;   // before the place a seek asked for
+        if (displayWidth_ <= 0 || displayHeight_ <= 0) displayWidth_ = picture->width, displayHeight_ = picture->height;
         std::lock_guard<std::mutex> lock(mutex_);
         pictures_.push_back(std::move(picture));
     }
@@ -735,7 +819,10 @@ private:
         tempoIn_ = tempoOut_ = nullptr;
     }
 
-    AVFormatContext* file_ = nullptr;
+    AVFormatContext* file_ = nullptr;             // a film from the network's is ahead_'s, whose thread moves its list of streams
+    std::unique_ptr<Photon::FilmAhead> ahead_;    // null for a file
+    std::vector<double> bases_;                   // each stream's unit of time in seconds
+    std::string title_;
     AVCodecContext* video_ = nullptr;
     AVCodecContext* sound_ = nullptr;
     SwsContext* scale_ = nullptr;
@@ -769,7 +856,7 @@ private:
     std::optional<std::size_t> shownCaptions_, lastCaptions_;   // under the mutex
     std::size_t heard_ = 0;    // the decoding thread's: the track whose decoder is open
     std::size_t asked_ = 0;    // under the mutex
-    int displayWidth_ = 0, displayHeight_ = 0;
+    std::atomic<int> displayWidth_{0}, displayHeight_{0};   // the first picture says it when the film does not
     double start_ = 0.0, duration_ = 0.0;
     double lastPicture_ = 0.0, pictureStep_ = 0.0;   // the decoding thread's
     double from_ = -1e300;                           // the decoding thread's: what a seek asked for
@@ -785,6 +872,8 @@ private:
     std::vector<float> ring_;
     std::size_t ringRead_ = 0;
     std::optional<double> soundStart_;
+    std::optional<double> waiting_;   // since when the playing stands still for the network
+    std::string losing_, lost_;       // why no more comes: what was read still plays, or it was all played
     double clock_ = 0.0, clockAt_ = 0.0;
     std::optional<double> seek_;      // asked for, not begun
     std::optional<double> landing_;   // begun, the clock not there yet
@@ -798,9 +887,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<Media> Media::Open(const std::filesystem::path& file, std::string* error) {
+std::unique_ptr<Media> Media::Open(const Place& place, std::stop_token stop, std::string* error) {
     auto film = std::make_unique<Film>();
-    if (!film->Start(file, error)) return nullptr;
+    if (!film->Start(place, std::move(stop), error)) return nullptr;
     return film;
 }
 
