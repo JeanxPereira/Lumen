@@ -21,6 +21,9 @@ cmake --build --preset windows-release
 `%LOCALAPPDATA%\LumenBuild`. `LumenCheck <file>`, which stays there, looks at the player: pictures of it with no window, a script of clicks,
 times (`Source/Check.cpp` lists what it takes).
 
+The icon is a formula, the light of a caustic (`Icon/Caustic.py`): `python Icon/MakeIcon.py` writes `Icon/Lumen.icon`, Icon Composer's document,
+at any resolution, and with `--ico` the program's `Icon/Lumen.ico` (NumPy, Pillow and Icon-Composer's `icserver`).
+
 `ctest --preset windows-release` runs the tests; those of the add-ons over the network need Node, and `-LE internet` leaves out what asks
 servers that are not the test's own. The key in `Tests/TestAddon` is of a certificate made to be refused: it protects nothing.
 
