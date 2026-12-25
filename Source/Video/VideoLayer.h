@@ -29,8 +29,10 @@ public:
     // The frame as the layer's contents; one already shown costs nothing. `pixels` is the size the picture is shown at, in pixels: a
     // picture on the card is made no larger than it needs to be. False and *error on a failure.
     bool Show(Glassier::Platform::WindowRenderer& renderer, const std::shared_ptr<const VideoFrame>& frame, Glassier::Size pixels, std::string* error);
-    // The picture, `display` in shape, as large as fits in the body and in its middle; answers its size there.
-    Glassier::Size Fit(Glassier::Size body, Glassier::Size display);
+    // After Show: where the picture is, its corners rounded.
+    void Place(const Glassier::Rect& frame, double radius);
+    // One `display` in shape as large as fits in the body, in its middle.
+    static Glassier::Rect Fit(Glassier::Size body, Glassier::Size display);
     // What was made on the context is given back.
     void Release();
 

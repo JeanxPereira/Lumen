@@ -30,7 +30,11 @@ TEST_CASE("following: the next file of a show, by its season's folders, and none
         const std::optional<Following> found = FollowingFile(file, {});
         return found ? PathText(found->file) + " " + found->episode : std::string("none");
     };
+    const auto art = put("Shows/The Show/fanart.jpg"), logo = put("Shows/The Show/clearlogo.png");
     CHECK(next(first) == PathText(second) + " S1, E2");
+    CHECK(FollowingFile(first, {})->backdrop == PathText(art));
+    CHECK(FollowingFile(second, {})->logo == PathText(logo));
+    CHECK(FollowingFile(loose, {})->backdrop.empty());
     CHECK(next(again) == PathText(second) + " S1, E2");
     CHECK(next(second) == PathText(third) + " S2, E1");
     CHECK(next(third) == "none");
@@ -67,6 +71,7 @@ TEST_CASE("following: it is offered from the credits' chapter, else shortly befo
     CHECK(OfferedFrom({{"ED", 1300.0}}, 1400.0) == 1300.0);
     CHECK(OfferedFrom({{"Wounded", 1300.0}}, 1400.0) == 1370.0);
     CHECK(OfferedFrom({}, 300.0) == 290.0);
+    CHECK(OfferedFrom({}, 1400.0, 20.0) == 1380.0);
     CHECK_FALSE(OfferedFrom({}, 0.0).has_value());
     Place remote;
     remote.address.url = "https://x/film.mp4";

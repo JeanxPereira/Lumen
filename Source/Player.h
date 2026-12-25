@@ -129,6 +129,7 @@ private:
     std::unique_ptr<Showing> showing_;            // null: the start screen; the window's thread changes it, under mutex_ for the pacing one
     NetworkNote note_;                            // over a film from the network
     std::unique_ptr<Glassier::Components::ControlLayers> drop_;
+    Glassier::Rect film_;                         // where the film is in the window
     Unattended run_{0, Now()};                    // episodes that went on by themselves
     double volume_ = 1.0;                         // what the next film takes from the last
     bool muted_ = false;

@@ -18,6 +18,7 @@ struct Following {
     std::filesystem::path file = {};            // or
     std::optional<Photon::Wanted> wanted = {};  // an add-on's
     std::string episode, title;                 // "S1, E2" and its name, empty when it is not known
+    std::string backdrop = {}, logo = {};       // the show's pictures, the same way
     std::string still = {};                     // its picture's file or address; empty: the film's own picture, when it is a file
 };
 
@@ -29,8 +30,8 @@ std::optional<Following> FollowingFile(const std::filesystem::path& file, std::s
 std::vector<std::filesystem::path> SeasonBeside(const std::filesystem::path& file, std::stop_token stop);
 
 // The second from which the next one is offered: where a chapter in the film's second half says its credits begin, else shortly before the end.
-// None for a film whose length is not known.
-std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double duration);
+// `before`: how long, unless the film is short. None for a film whose length is not known.
+std::optional<double> OfferedFrom(const std::vector<Chapter>& chapters, double duration, double before = 30.0);
 // A server that has not the film sends a short one that says so: the next would be another, and so on through the show.
 bool StandsIn(const Place& place, double duration);
 
