@@ -1,6 +1,8 @@
 // The catalogue from the names of files (Catalogue/).
 #include "Catalogue/Catalogue.h"
 #include "Catalogue/FileName.h"
+#include "Catalogue/Folders.h"
+#include "Library.h"
 
 #include <doctest/doctest.h>
 
@@ -63,8 +65,10 @@ TEST_CASE("file names: what looks like an episode and is not") {
 
 TEST_CASE("catalogue: one show of its files, one title of two years") {
     const std::filesystem::path root = "films";
-    const std::vector<Title> titles = Gather(root, {root / "Dark/Specials/01.mkv", root / "Dark/Season 2/01.mkv", root / "Dark/Season 1/02.mkv", root / "dark.S01E01.mkv",
-                                                    root / "Dune (1984).mkv", root / "Dune (2021).mkv", root / "Dune.2021.2160p.mkv", root / "Alien.mkv"}, 2027);
+    std::vector<Found> files;
+    for (const char* file : {"Dark/Specials/01.mkv", "Dark/Season 2/01.mkv", "Dark/Season 1/02.mkv", "dark.S01E01.mkv", "Dune (1984).mkv", "Dune (2021).mkv", "Dune.2021.2160p.mkv", "Alien.mkv"})
+        files.push_back({root, root / file});
+    const std::vector<Title> titles = Gather(files, 2027);
     REQUIRE(titles.size() == 4);
     CHECK(titles[0].name == "Alien");
     CHECK(titles[1].kind == Title::Kind::Show);
@@ -84,7 +88,7 @@ TEST_CASE("catalogue: a folder read, and the folders over it say nothing") {
         fs::create_directories((root / file).parent_path());
         std::ofstream(root / file) << "x";
     }
-    const std::vector<Title> titles = Gather(root, FindFilms(root, {}), 2027);
+    const std::vector<Title> titles = Gather(FindFilms(root, {}), 2027);
     REQUIRE(titles.size() == 3);
     CHECK(titles[0].name == "Alien");
     CHECK(titles[0].year == 0);
@@ -92,4 +96,15 @@ TEST_CASE("catalogue: a folder read, and the folders over it say nothing") {
     CHECK(titles[1].videos[0].season == 1);
     CHECK(FindFilms(home / "none", {}).empty());
     fs::remove_all(home);
+}
+
+TEST_CASE("folders: one inside another is read once") {
+    const auto at = [](const char* path) { return PathText(std::filesystem::path("home") / path); };
+    std::vector<std::string> folders = WithFolder({}, at("Films/Old"));
+    folders = WithFolder(folders, at("Shows"));
+    CHECK(folders.size() == 2);
+    CHECK(WithFolder(folders, at("Shows")) == folders);
+    CHECK(WithFolder(folders, at("Shows/Dark")) == folders);
+    CHECK(WithFolder(folders, at("Shows 2")).size() == 3);
+    CHECK(WithFolder(folders, at("Films")) == std::vector<std::string>{at("Shows"), at("Films")});
 }

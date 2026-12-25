@@ -37,10 +37,10 @@ std::vector<int> Seasons(const Title& show) {
     return seasons;
 }
 
-std::vector<Title> Gather(const std::filesystem::path& root, const std::vector<std::filesystem::path>& files, int latestYear) {
+std::vector<Title> Gather(const std::vector<Found>& files, int latestYear) {
     std::vector<Title> titles;
     std::vector<std::string> keys;
-    for (const std::filesystem::path& file : files) {
+    for (const auto& [root, file] : files) {
         Naming naming = ReadName(Utf8(file.lexically_relative(root)), latestYear);
         const Title::Kind kind = naming.season ? Title::Kind::Show : Title::Kind::Film;
         const std::string key = TitleKey(naming.title);
@@ -61,17 +61,17 @@ std::vector<Title> Gather(const std::filesystem::path& root, const std::vector<s
     return titles;
 }
 
-std::vector<std::filesystem::path> FindFilms(const std::filesystem::path& root, std::stop_token stop) {
+std::vector<Found> FindFilms(const std::filesystem::path& root, std::stop_token stop) {
     namespace fs = std::filesystem;
-    std::vector<fs::path> films;
+    std::vector<Found> films;
     std::error_code failed;
     fs::recursive_directory_iterator at(root, fs::directory_options::skip_permission_denied, failed);
     while (!failed && at != fs::recursive_directory_iterator() && !stop.stop_requested()) {
         std::error_code unread;
-        if (at->is_regular_file(unread) && KindOf(at->path()) == MediaKind::Film && !Extra(at->path())) films.push_back(at->path());
+        if (at->is_regular_file(unread) && KindOf(at->path()) == MediaKind::Film && !Extra(at->path())) films.push_back({root, at->path()});
         at.increment(failed);
     }
-    std::ranges::sort(films);
+    std::ranges::sort(films, {}, &Found::file);
     return films;
 }
 

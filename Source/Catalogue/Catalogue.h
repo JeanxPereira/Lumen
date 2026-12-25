@@ -32,10 +32,15 @@ struct Title {
 // A show's seasons, in order, the specials (0) last.
 std::vector<int> Seasons(const Title& show);
 
-// The titles of files under `root`, by name.
-std::vector<Title> Gather(const std::filesystem::path& root, const std::vector<std::filesystem::path>& files, int latestYear);
+// A film's file and the folder it was looked for in: its name is read from there down.
+struct Found {
+    std::filesystem::path root, file;
+};
+
+// The titles of the files, by name; one title may have files in several folders.
+std::vector<Title> Gather(const std::vector<Found>& files, int latestYear);
 
 // The film files under a folder; samples and trailers are not films. What cannot be read is passed over.
-std::vector<std::filesystem::path> FindFilms(const std::filesystem::path& root, std::stop_token stop);
+std::vector<Found> FindFilms(const std::filesystem::path& root, std::stop_token stop);
 
 } // namespace Lumen
