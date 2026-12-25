@@ -1,19 +1,21 @@
 #include "Player.h"
 
+#include "Controls/Look.h"
 #include "Controls/Ramp.h"
 #include "Media/Card.h"
-#include "Media/ChapterPictures.h"
 #include "Pace.h"
 
+#include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/GroupedForm.h>
 #include <Glassier/Components/LayerParts.h>
 #include <Glassier/Components/SegmentedControl.h>
+#include <Glassier/Platform/FileChooser.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
 
 #include <algorithm>
-#include <cmath>
 #include <functional>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -23,8 +25,14 @@ using namespace Glassier;
 
 namespace {
 
-constexpr Size kLargestBody{1280.0, 720.0};
-constexpr Size kSoundBody{480.0, 270.0};   // a sound alone
+// What the dialog offers and a drop is taken for: the containers people keep films and sounds in, of those FFmpeg reads.
+constexpr std::string_view kExtensions[] = {"mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "wmv", "flv", "ogv", "3gp", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"};
+
+bool Playable(const std::filesystem::path& file) {
+    std::string extension = file.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    return extension.size() > 1 && std::ranges::find(kExtensions, std::string_view(extension).substr(1)) != std::end(kExtensions);
+}
 
 // The settings window's Player pane: the controls' style, AVKit's or the TV app's. The choice is the player's, read by its window's thread.
 struct PlayerPane {
@@ -45,28 +53,41 @@ struct PlayerPane {
 
 } // namespace
 
+struct Player::Inbox {
+    std::mutex mutex;
+    Player* player = nullptr;      // null once it is gone
+    std::size_t asked = 0;         // the last film asked for
+    bool choosing = false;
+    std::shared_ptr<Media> media;  // the film that waits
+    std::filesystem::path file;
+};
+
 std::filesystem::path FindAssets() {
     std::filesystem::path found = App::FindAssets();
     if (found.empty() && std::filesystem::exists(LUMEN_ASSETS_HINT)) found = LUMEN_ASSETS_HINT;
     return found;
 }
 
-std::unique_ptr<Player> Player::Open(const std::filesystem::path& film, const std::filesystem::path& assets, std::string* error) {
+std::optional<std::filesystem::path> ChooseFilm() {
+    std::string error;
+    const std::optional<std::filesystem::path> film = Platform::ChooseFile("Films", {std::begin(kExtensions), std::end(kExtensions)}, &error);
+    if (!film && !error.empty()) App::ReportFailure("Lumen", error);
+    return film;
+}
+
+std::unique_ptr<Player> Player::Open(const std::filesystem::path& film, const std::filesystem::path& assets, bool remembers, std::string* error) {
     std::future<std::shared_ptr<void>> device = StartWindowDevice();
     std::shared_ptr<Media> media = Media::Open(film, error);
     if (!media) return nullptr;
-    std::unique_ptr<Player> player(new Player(std::move(media), film, assets));
+    std::unique_ptr<Player> player(new Player(assets, remembers));
     player->device_ = std::move(device);
+    player->showing_ = player->Make(std::move(media), film);
     return player;
 }
 
-Player::Player(std::shared_ptr<Media> media, const std::filesystem::path& film, std::filesystem::path assets)
-    : media_(std::move(media)), assets_(std::move(assets)), captions_(media_, assets_), menus_(std::make_shared<Menus>(assets_)), av_(media_, menus_, assets_), tv_(media_, menus_, assets_) {
+Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move(assets)), remembers_(remembers), inbox_(std::make_shared<Inbox>()), menus_(std::make_shared<Menus>(assets_)) {
+    inbox_->player = this;
     stage_->FollowSaved();
-    // The chapters' pictures, decoded beside the playing, at twice the list's thumbnail.
-    if (!media_->Chapters().empty() && media_->HasVideo())
-        tv_.Chapters().SetPictures(std::make_shared<ChapterPictures>(film, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)),
-                                                                     static_cast<int>(std::lround(Components::TvChapterThumbnail.height * 2.0)), [this] { Redraw(); }));
     // The settings window: System Settings' Appearance pane (the appearance and the Liquid Glass) and the player's own.
     std::vector<App::SidebarPane> panes;
     for (App::SidebarPane& pane : App::SettingsPanes())
@@ -79,17 +100,92 @@ Player::Player(std::shared_ptr<Media> media, const std::filesystem::path& film, 
     settings_ = std::make_unique<App::SettingsWindow>(assets_, stage_, std::move(panes));
 }
 
-// The settings window's thread and the pictures' call the player: they end before it does.
+// The settings window's thread and those that open films call the player: they are done with it before it goes.
 Player::~Player() {
     settings_->Close();
-    tv_.Chapters().SetPictures(nullptr);
+    const std::lock_guard<std::mutex> lock(inbox_->mutex);
+    inbox_->player = nullptr;
 }
 
-Size Player::Body() const {
-    if (!media_->HasVideo()) return kSoundBody;
-    const Size picture{static_cast<double>(media_->DisplayWidth()), static_cast<double>(media_->DisplayHeight())};
-    const double k = std::min({1.0, kLargestBody.width / picture.width, kLargestBody.height / picture.height});
-    return {std::round(picture.width * k), std::round(picture.height * k)};
+std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, const std::filesystem::path& film) {
+    auto made = std::make_unique<Showing>(std::move(media), film, menus_, assets_, [this] { Redraw(); });
+    if (remembers_)
+        if (const std::optional<Seen> seen = library_.Find(PathText(film))) made->TakeUp(*seen);
+    for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
+    return made;
+}
+
+void Player::Change(const std::filesystem::path& film) { OpenNext(inbox_, film); }
+
+void Player::OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film) {
+    std::size_t number = 0;
+    {
+        const std::lock_guard<std::mutex> lock(inbox->mutex);
+        number = ++inbox->asked;
+    }
+    std::thread([inbox, film, number] {
+        std::string error;
+        std::shared_ptr<Media> media = Media::Open(film, &error);
+        {
+            const std::lock_guard<std::mutex> lock(inbox->mutex);
+            if (inbox->player == nullptr || inbox->asked != number) return;
+            if (media) {
+                inbox->media = std::move(media), inbox->file = film;
+                inbox->player->Redraw();
+                return;
+            }
+        }
+        App::ReportFailure("Lumen", error);
+    }).detach();
+}
+
+void Player::TakeNext(Render::Layer& parent) {
+    // What is open over this film holds on to it: the next one waits until it closes.
+    if (menus_->Open() || showing_->tv.Chapters().Open()) return;
+    std::shared_ptr<Media> media;
+    std::filesystem::path file;
+    {
+        const std::lock_guard<std::mutex> lock(inbox_->mutex);
+        if (!inbox_->media) return;
+        media = std::exchange(inbox_->media, nullptr), file = std::move(inbox_->file);
+    }
+    Remember();
+    media->SetVolume(showing_->media->Volume()), media->SetMuted(showing_->media->Muted());
+    std::unique_ptr<Showing> next = Make(std::move(media), file);
+    Components::ArrangeSublayers(parent, {});
+    showing_->Release();
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        std::swap(showing_, next);
+    }
+    next.reset();
+    Remember();   // it is the last film played from now on
+    if (host_ != nullptr && !host_->IsFullScreen() && !host_->IsZoomed()) host_->ResizeBody(showing_->Body());
+}
+
+void Player::Choose() {
+    {
+        const std::lock_guard<std::mutex> lock(inbox_->mutex);
+        if (std::exchange(inbox_->choosing, true)) return;
+    }
+    std::thread([inbox = inbox_] {
+        const std::optional<std::filesystem::path> film = ChooseFilm();
+        {
+            const std::lock_guard<std::mutex> lock(inbox->mutex);
+            inbox->choosing = false;
+        }
+        if (film) OpenNext(inbox, *film);
+    }).detach();
+}
+
+void Player::Remember() {
+    if (!remembers_) return;
+    std::optional<Seen> now;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        now = showing_->Now();
+    }
+    library_.Remember(std::move(*now));
 }
 
 App::WindowContent Player::Content() {
@@ -101,34 +197,61 @@ App::WindowContent Player::Content() {
     content.key = [this](Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) { return Key(key, phase, modifiers); };
     content.moving = [this] { return Controls().Moving() || menus_->Moving(); };
     content.wake = [this] { return Controls().Wake(); };
+    content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
     content.released = [this] { Release(); };
     return content;
 }
 
-// Bottom first: the black around the picture, the picture, the subtitles, the controls, their menu.
+// Bottom first: the black around the picture, the picture, the subtitles, the controls, what a drag over the window says, the menu.
 bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Size body, double scale, std::string* error) {
     const double now = Now();
     if (!menus_->Prepare(renderer, error)) return false;
+    TakeNext(parent);
+    Media& media = *showing_->media;
+    VideoLayer& video = showing_->video;
     black_.SetBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
     Components::SetLayerFrame(black_, {0.0, 0.0, body.width, body.height});
     // The decoding starts with the window, on its device when the card can decode there.
-    media_->Begin(CardDeviceOf(renderer));
-    const Size shown = video_.Fit(body, {static_cast<double>(media_->DisplayWidth()), static_cast<double>(media_->DisplayHeight())});
-    if (!video_.Show(renderer, media_->Frame(), {shown.width * scale, shown.height * scale}, error)) return false;
+    media.Begin(CardDeviceOf(renderer));
+    const Size shown = video.Fit(body, {static_cast<double>(media.DisplayWidth()), static_cast<double>(media.DisplayHeight())});
+    if (!video.Show(renderer, media.Frame(), {shown.width * scale, shown.height * scale}, error)) return false;
     Style& controls = Controls();
     std::vector<Render::Layer*> over;
     if (!controls.Update({renderer, body, scale, now}, over, error)) return false;
-    Render::Layer* const subtitles = captions_.Update(renderer, body, scale, controls.CaptionInset(), error);
+    Render::Layer* const subtitles = showing_->captions.Update(renderer, body, scale, controls.CaptionInset(), error);
     if (subtitles == nullptr) return false;
-    std::vector<Render::Layer*> order{&black_, &video_.Root(), subtitles};
+    std::vector<Render::Layer*> order{&black_, &video.Root(), subtitles};
     order.insert(order.end(), over.begin(), over.end());
+    if (dropping_) {
+        Render::Layer* const drop = DrawDrop(renderer, body, scale, error);
+        if (drop == nullptr) return false;
+        order.push_back(drop);
+    }
     order.push_back(&menus_->Update(renderer, body, scale, now));
     Components::ArrangeSublayers(parent, order);
     return true;
 }
 
+Render::Layer* Player::DrawDrop(Platform::WindowRenderer& renderer, Size body, double scale, std::string* error) {
+    if (!drop_) {
+        auto made = std::make_unique<Components::ControlLayers>();
+        if (!made->SetFonts(renderer.Context(), Asset::SystemFont(assets_), assets_, error)) return nullptr;
+        drop_ = std::move(made);
+    }
+    // A film may be let go here: the window is dimmed and edged in white.
+    constexpr double kInset = 10.0, kWidth = 3.0, kCorner = 16.0;
+    Components::ControlOverlay dim, edge;
+    dim.frame = {0.0, 0.0, body.width, body.height}, dim.color = {0.0f, 0.0f, 0.0f, 0.4f};
+    edge.frame = {kInset, kInset, body.width - 2.0 * kInset, body.height - 2.0 * kInset};
+    edge.cornerRadius = kCorner, edge.continuous = true, edge.ring = kWidth, edge.color = kSelection.fill;
+    drop_->Update(renderer.Layers(), std::vector{dim, edge}, {}, body, scale);
+    return &drop_->Root();
+}
+
 void Player::Release() {
-    menus_->Release(), av_.Release(), tv_.Release(), captions_.Release(), video_.Release();
+    menus_->Release(), showing_->Release();
+    if (drop_) drop_->Release();
+    drop_.reset();
 }
 
 bool Player::Pointer(const Platform::PointerEvent& event) {
@@ -146,6 +269,14 @@ bool Player::Pointer(const Platform::PointerEvent& event) {
     return true;
 }
 
+bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& files) {
+    const auto film = std::ranges::find_if(files, [](const std::string& file) { return Playable(PathOf(file)); });
+    const bool taken = film != files.end();
+    dropping_ = taken && (phase == Platform::DropPhase::Enter || phase == Platform::DropPhase::Over);
+    if (taken && phase == Platform::DropPhase::Drop) Change(PathOf(*film));
+    return taken;
+}
+
 bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
     if (menus_->Key(key, phase)) return true;
     const bool down = phase == Runtime::KeyPhase::Down;
@@ -156,6 +287,10 @@ bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifier
     }
     if (key == Runtime::Key::Comma && modifiers.control) {
         if (down) settings_->Open();
+        return true;
+    }
+    if (key == Runtime::Key::O && modifiers.control) {
+        if (down) Choose();
         return true;
     }
     return Controls().Key(key, phase, modifiers);
@@ -169,7 +304,7 @@ void Player::OpenMenu(Point at, bool pressed) {
         made.title = std::move(title), made.action = std::move(action), made.checked = checked, made.symbol = std::move(symbol);
         return made;
     };
-    const std::shared_ptr<Media> media = media_;
+    const std::shared_ptr<Media> media = showing_->media;
     Components::MenuRequest request;
     std::vector<MenuItem>& items = request.items;
     items.push_back(item(media->Paused() ? "Play" : "Pause", media->Paused() ? "play.fill" : "pause.fill", [media] { media->SetPaused(!media->Paused()); }));
@@ -194,6 +329,15 @@ void Player::OpenMenu(Point at, bool pressed) {
         items.push_back(item(full ? "Exit Full Screen" : "Enter Full Screen", full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", [host = host_] { host->ToggleFullScreen(); }));
     }
     items.push_back(MenuItem::Separator());
+    MenuItem open = item("Open\xE2\x80\xA6", "folder", [this] { Choose(); });
+    open.keyEquivalent = "Ctrl+O";
+    items.push_back(std::move(open));
+    if (std::vector<MenuItem> films = RecentItems(); !films.empty()) {
+        MenuItem recent = item("Open Recent", "clock", {});
+        recent.submenu = std::move(films);
+        items.push_back(std::move(recent));
+    }
+    items.push_back(MenuItem::Separator());
     MenuItem style = item("Controls", "slider.horizontal.3", {});
     style.submenu.push_back(item("AVKit", {}, [this] { SetTvStyle(false); }, !*tvStyle_));
     style.submenu.push_back(item("TV", {}, [this] { SetTvStyle(true); }, *tvStyle_));
@@ -206,21 +350,51 @@ void Player::OpenMenu(Point at, bool pressed) {
     menus_->Ask(std::move(request));
 }
 
+std::vector<Components::MenuItem> Player::RecentItems() {
+    using Components::MenuItem;
+    constexpr std::size_t kShown = 10;
+    std::vector<MenuItem> items;
+    if (!remembers_) return items;
+    const std::string current = PathText(showing_->file);
+    for (const Seen& film : library_.Films()) {
+        if (film.path == current || items.size() == kShown) continue;
+        MenuItem made;
+        made.title = film.title, made.action = [this, path = film.path] { Change(PathOf(path)); };
+        items.push_back(std::move(made));
+    }
+    if (items.empty()) return items;
+    items.push_back(MenuItem::Separator());
+    MenuItem clear;
+    clear.title = "Clear Menu", clear.action = [this] { library_.Clear(); };
+    items.push_back(std::move(clear));
+    return items;
+}
+
 void Player::SetHost(Platform::WindowHost* host) {
-    const std::lock_guard<std::mutex> lock(hostMutex_);
+    const std::lock_guard<std::mutex> lock(mutex_);
     host_ = host;
-    menus_->SetHost(host), av_.SetHost(host), tv_.SetHost(host);
+    menus_->SetHost(host), showing_->av.SetHost(host), showing_->tv.SetHost(host);
 }
 
 void Player::Redraw() {
-    const std::lock_guard<std::mutex> lock(hostMutex_);
+    const std::lock_guard<std::mutex> lock(mutex_);
     if (host_ != nullptr) host_->RequestFrame();
 }
 
 void Player::Pace(const std::atomic<bool>& stop) {
     constexpr double kLook = 0.02;   // how often a paused or starved film is looked at again
+    constexpr double kKeep = 30.0;   // how often a film's place is kept while it plays
+    double kept = Now();
+    bool paused = true;
     while (!stop) {
-        const std::optional<double> due = media_->UntilNextPicture();
+        std::shared_ptr<Media> media;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            media = showing_->media;
+        }
+        const std::optional<double> due = media->UntilNextPicture();
+        const bool was = std::exchange(paused, media->Paused());
+        if ((paused && !was) || (!paused && Now() - kept >= kKeep)) Remember(), kept = Now();
         Rest(std::min(due.value_or(kLook), kLook));
         if (!due || *due > kLook) continue;
         Redraw();
@@ -235,12 +409,14 @@ int Player::Run(App::WindowOptions options, App::WindowContent content, std::str
     options.pictureContent = true;
     options.stage = stage_, options.backdrop = false;
     options.hosted = [this](Platform::WindowHost* host) { SetHost(host); };
-    for (Style* const style : {static_cast<Style*>(&av_), static_cast<Style*>(&tv_)}) style->SetTitleBar(Window::TitleBarHeightOf(options.toolbar));
+    titleBar_ = Window::TitleBarHeightOf(options.toolbar);
+    for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
     std::atomic<bool> stop{false};
     std::thread pacer([&] { Pace(stop); });
     const int code = App::RunWindow(assets_, options, std::move(content), error);
     stop = true;
     pacer.join();
+    Remember();
     settings_->Close();
     return code;
 }

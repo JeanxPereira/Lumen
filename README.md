@@ -25,7 +25,9 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 
 ## State
 
-- Plays a file given on the command line; Space pauses and plays.
+- Plays a file given on the command line, chosen in the system's dialog (Ctrl+O, or the menu), dropped on the window or taken from the
+  menu's recent ones; another film takes the place of the one playing. Space pauses and plays.
+- Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and
   nothing passes through memory. On Linux (VA-API) and for a codec the card lacks, the picture goes up from memory and a compute

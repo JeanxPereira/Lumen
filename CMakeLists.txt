@@ -23,7 +23,9 @@ include(CMake/FFmpeg.cmake)
 # The player, for the program and its check.
 add_library(LumenPlayer STATIC
     Source/Captions.cpp
+    Source/Library.cpp
     Source/Player.cpp
+    Source/Showing.cpp
     Source/Controls/AvControls.cpp
     Source/Controls/ChaptersPopover.cpp
     Source/Controls/Menus.cpp
@@ -66,7 +68,7 @@ ffmpeg_copy_runtime(LumenCheck)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
+add_executable(LumenTests Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Library.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)

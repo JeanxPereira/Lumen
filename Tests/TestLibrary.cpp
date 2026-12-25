@@ -1,0 +1,39 @@
+// The films played before (Library.h).
+#include "Library.h"
+
+#include <doctest/doctest.h>
+
+using namespace Lumen;
+
+TEST_CASE("library: a film is taken up where it was left, but not at its start or its credits") {
+    const auto at = [](double position, double duration) { return ResumeAt({"a", "A", position, duration, 0, std::nullopt}); };
+    CHECK(at(4.0, 7200.0) == 0.0);
+    CHECK(at(3000.0, 7200.0) == 3000.0);
+    CHECK(at(7000.0, 7200.0) == 7000.0);   // 200 s left: the credits are the last 180
+    CHECK(at(7030.0, 7200.0) == 0.0);
+    CHECK(at(94.0, 100.0) == 94.0);        // a short one: its last twentieth
+    CHECK(at(96.0, 100.0) == 0.0);
+    CHECK(at(50.0, 0.0) == 50.0);          // a length the file does not say
+    CHECK(PartPlayed({"a", "A", 50.0, 100.0, 0, std::nullopt}) == doctest::Approx(0.5));
+    CHECK(PartPlayed({"a", "A", 50.0, 0.0, 0, std::nullopt}) == 0.0);
+}
+
+TEST_CASE("library: the last film is first, once, and the oldest go") {
+    std::vector<Seen> films;
+    for (const char* path : {"a", "b", "c", "a"}) PutFirst(films, {path, path, 1.0, 2.0, 0, std::nullopt}, 3);
+    REQUIRE(films.size() == 3);
+    CHECK(films[0].path == "a");
+    CHECK(films[1].path == "c");
+    PutFirst(films, {"d", "d", 1.0, 2.0, 0, std::nullopt}, 3);
+    CHECK(films.size() == 3);
+    CHECK(films.back().path == "c");
+}
+
+TEST_CASE("library: the films come back as they were kept") {
+    const std::vector<Seen> films = {{"D:\\Filmes\\A\xC3\xA7\xC3\xA3o.mkv", "A\xC3\xA7\xC3\xA3o", 12.5, 100.0, 1, 2}, {"b", "", 0.0, 0.0, 0, std::nullopt}};
+    CHECK(FromValue(ToValue(films)) == films);
+    Glassier::Asset::Value list = ToValue(films);
+    list.items.push_back({});   // not a film
+    CHECK(FromValue(list) == films);
+    CHECK(PathText(PathOf(films[0].path)) == films[0].path);
+}
