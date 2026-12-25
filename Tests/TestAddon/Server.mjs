@@ -36,6 +36,9 @@ const show = {
     ],
 };
 
+// Its streams come with what is told of it; no catalogue lists it.
+const within = { id: 'lumen:within', type: 'movie', name: 'Within', videos: [{ id: 'lumen:within:film', title: 'Film', streams: [{ name: 'within', url: 'http://127.0.0.1/clip.mp4' }] }] };
+
 // The answer to a request; undefined: 404.
 function answer(origin, resource, type, id, extra) {
     if (resource === 'catalog') {
@@ -45,7 +48,7 @@ function answer(origin, resource, type, id, extra) {
         const skip = Number(extra.get('skip') ?? 0);
         return { metas: films.filter((film) => !extra.has('genre') || film.genres.includes(extra.get('genre'))).slice(skip, skip + 100) };
     }
-    if (resource === 'meta') return { meta: [show, ...films].find((item) => item.id === id && item.type === type) ?? null };
+    if (resource === 'meta') return { meta: [show, within, ...films].find((item) => item.id === id && item.type === type) ?? null };
     if (resource === 'stream') {
         const clipOf = (name, path, hints = {}) => ({ name, title: path, url: `${origin}/media/${path}`, behaviorHints: { bingeGroup: `lumen-${name}`, ...hints } });
         const streams = [clipOf('360p', 'clip.mp4', { filename: 'clip.mp4', videoSize: 1234 }), clipOf('hls', 'hls/index.m3u8')];

@@ -55,6 +55,34 @@ std::optional<std::size_t> WholeOf(const Value& entry, const char* key) {
     return static_cast<std::size_t>(value->integer);
 }
 
+struct Field {
+    const char* key;
+    std::string Photon::Film::* text;
+};
+constexpr Field kFields[] = {{"Type", &Photon::Film::type}, {"Title", &Photon::Film::title}, {"Video", &Photon::Film::video}, {"Name", &Photon::Film::name}, {"Poster", &Photon::Film::poster},
+                             {"Backdrop", &Photon::Film::backdrop}, {"Still", &Photon::Film::still}, {"File", &Photon::Film::file}, {"Group", &Photon::Film::group}};
+
+Value ToValue(const Photon::Film& film) {
+    Value entry;
+    entry.kind = Value::Kind::Dictionary;
+    for (const Field& field : kFields)
+        if (!(film.*field.text).empty()) entry.entries.emplace(field.key, Text(film.*field.text));
+    if (film.season) entry.entries.emplace("Season", Whole(static_cast<std::size_t>(std::max(*film.season, 0)))), entry.entries.emplace("Episode", Whole(static_cast<std::size_t>(std::max(film.episode, 0))));
+    if (film.within) entry.entries.emplace("Within", Whole(1));
+    return entry;
+}
+
+// None without its ids.
+std::optional<Photon::Film> FilmFrom(const Value& entry) {
+    if (entry.kind != Value::Kind::Dictionary) return std::nullopt;
+    Photon::Film film;
+    for (const Field& field : kFields) film.*field.text = TextOf(entry, field.key);
+    if (film.type.empty() || film.title.empty() || film.video.empty()) return std::nullopt;
+    if (const std::optional<std::size_t> season = WholeOf(entry, "Season")) film.season = static_cast<int>(*season), film.episode = static_cast<int>(WholeOf(entry, "Episode").value_or(0));
+    film.within = WholeOf(entry, "Within").value_or(0) != 0;
+    return film;
+}
+
 } // namespace
 
 double OverFrom(double duration) {
@@ -72,7 +100,6 @@ Watched WatchedOf(const Seen& film) {
 
 double ResumeAt(const Seen& film) { return WatchedOf(film) == Watched::Partly ? film.position : 0.0; }
 
-
 double PartPlayed(const Seen& film) { return film.duration > 0.0 ? std::clamp(ResumeAt(film) / film.duration, 0.0, 1.0) : 0.0; }
 
 std::string TimeText(const Seen& film) {
@@ -86,13 +113,23 @@ std::string TimeText(const Seen& film) {
 
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most) {
     film.played = film.played || WatchedOf(film) == Watched::Yes;
+    const std::string key = film.Key();
     std::erase_if(films, [&](const Seen& other) {
-        if (other.path != film.path) return false;
+        if (other.Key() != key) return false;
         film.played = film.played || other.played;
         return true;
     });
     films.insert(films.begin(), std::move(film));
     if (films.size() > most) films.resize(most);
+}
+
+void GoOnWith(Photon::Film& film, const std::vector<Seen>& films) {
+    const std::string key = film.Key();
+    film.file.clear(), film.group.clear();
+    if (const auto same = std::ranges::find(films, key, &Seen::Key); same != films.end() && same->from) film.file = same->from->file, film.group = same->from->group;
+    if (!film.group.empty()) return;
+    const auto last = std::ranges::find_if(films, [&](const Seen& other) { return other.from && other.from->type == film.type && other.from->title == film.title; });
+    if (last != films.end()) film.group = last->from->group;
 }
 
 Value ToValue(const std::vector<Seen>& films) {
@@ -101,7 +138,10 @@ Value ToValue(const std::vector<Seen>& films) {
     for (const Seen& film : films) {
         Value entry;
         entry.kind = Value::Kind::Dictionary;
-        entry.entries = {{"Path", Text(film.path)}, {"Title", Text(film.title)}, {"Position", Real(film.position)}, {"Duration", Real(film.duration)}, {"Sound", Whole(film.sound)}};
+        entry.entries = {{"Title", Text(film.title)}, {"Position", Real(film.position)}, {"Duration", Real(film.duration)}, {"Sound", Whole(film.sound)}};
+        // Another entry than a path's: a Lumen that knows only files passes over it.
+        if (film.from) entry.entries.emplace("AddOn", ToValue(*film.from));
+        else entry.entries.emplace("Path", Text(film.path));
         if (film.subtitles) entry.entries.emplace("Subtitles", Whole(*film.subtitles));
         if (film.played) entry.entries.emplace("Played", Whole(1));
         list.items.push_back(std::move(entry));
@@ -114,8 +154,9 @@ std::vector<Seen> FromValue(const Value& value) {
     if (value.kind != Value::Kind::Array) return films;
     for (const Value& entry : value.items) {
         Seen film;
-        film.path = TextOf(entry, "Path");
-        if (film.path.empty()) continue;
+        if (const Value* const from = entry.Find("AddOn"); from != nullptr) film.from = FilmFrom(*from);
+        else film.path = TextOf(entry, "Path");
+        if (film.path.empty() && !film.from) continue;
         film.title = TextOf(entry, "Title");
         film.position = RealOf(entry, "Position"), film.duration = RealOf(entry, "Duration");
         film.sound = WholeOf(entry, "Sound").value_or(0), film.subtitles = WholeOf(entry, "Subtitles");
@@ -145,9 +186,9 @@ std::vector<Seen> Library::Films() const {
     return kept ? FromValue(*kept) : std::vector<Seen>();
 }
 
-std::optional<Seen> Library::Find(const std::string& path) const {
+std::optional<Seen> Library::Find(const std::string& key) const {
     for (Seen& film : Films())
-        if (film.path == path) return std::move(film);
+        if (film.Key() == key) return std::move(film);
     return std::nullopt;
 }
 
@@ -157,9 +198,9 @@ void Library::Remember(Seen film) {
     Write(films);
 }
 
-void Library::Forget(const std::string& path) {
+void Library::Forget(const std::string& key) {
     std::vector<Seen> films = Films();
-    if (std::erase_if(films, [&](const Seen& film) { return film.path == path; }) > 0) Write(films);
+    if (std::erase_if(films, [&](const Seen& film) { return film.Key() == key; }) > 0) Write(films);
 }
 
 void Library::Clear() { Write({}); }

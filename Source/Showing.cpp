@@ -42,12 +42,12 @@ Size Showing::Body() const {
 }
 
 Seen Showing::Now() const {
+    if (place.film) return {{}, place.film->Words(), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false, place.film};
     return {PathText(place.file), NameOf(*media, place.file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false};
 }
 
 void Showing::TakeUp(const Seen& seen) {
-    media->SetSoundTrack(seen.sound);
-    media->SetSubtitles(seen.subtitles);
+    if (!seen.from || (place.film && !place.film->file.empty() && place.film->file == seen.from->file)) media->SetSoundTrack(seen.sound), media->SetSubtitles(seen.subtitles);
     if (const double at = ResumeAt(seen); at > 0.0) media->Seek(at);
 }
 

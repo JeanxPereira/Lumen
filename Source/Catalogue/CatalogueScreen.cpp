@@ -24,6 +24,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <set>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -38,7 +39,7 @@ enum class Section { Home, Films, Shows, Search };
 struct CatalogueModel {
     std::shared_ptr<const std::vector<Title>> titles = std::make_shared<const std::vector<Title>>();
     std::vector<Seen> films;   // the last played first
-    std::unordered_map<std::string, std::size_t> seenAt, titleOf;   // a file's place in the films, and its title's in the titles
+    std::unordered_map<std::string, std::size_t> seenAt, titleOf;   // a film's place in those played, by its key, and a file's title's in the titles
     std::vector<std::size_t> next;                                  // the video each title goes on with
     bool reading = true;
     Section section = Section::Home;
@@ -60,10 +61,12 @@ struct CatalogueModel {
     std::map<std::string, std::shared_ptr<const Still>> known;                 // what each file is made of, read with its pictures (these let go)
     CatalogueScreen::Actions actions;
     std::function<void(const std::string& type, const std::string& id)> look;   // asks what is told of an add-on's title
-    // The add-on's film being opened, by its video's id, and the one that did not with the reason.
+    std::map<std::string, Photon::Film> after;   // what a show of the add-ons goes on with, by the key of its last episode seen
+    // The add-on's film being opened, by its key, and the one that did not with the reason.
     std::string opening, refused, why;
     std::function<bool(const Title&)> offered;           // whether an add-on may have it
-    std::function<void(const std::string& video)> play;  // a video of the title told
+    std::function<void(const std::string& video, bool fromStart)> play;  // a video of the title told
+    std::function<void(Photon::Film)> goOn;              // one played before, or the one after it
     std::function<void()> changed, sidebarChanged;
 
     // The pictures: asked for by the cards as they are described, told to them when they come.
@@ -78,14 +81,14 @@ struct CatalogueModel {
     std::vector<Waiting> waiting;
     std::deque<std::pair<Stills*, std::string>> kept;
 
-    const Seen* SeenOf(const std::string& path) const {
-        const auto seen = seenAt.find(path);
+    const Seen* SeenOf(const std::string& key) const {
+        const auto seen = seenAt.find(key);
         return seen != seenAt.end() ? &films[seen->second] : nullptr;
     }
     // What is asked of every card, found once when the titles or the films change.
     void Index() {
         seenAt.clear(), titleOf.clear();
-        for (std::size_t i = 0; i < films.size(); ++i) seenAt.emplace(films[i].path, i);
+        for (std::size_t i = 0; i < films.size(); ++i) seenAt.emplace(films[i].Key(), i);
         for (std::size_t i = 0; i < titles->size(); ++i)
             for (const Video& video : (*titles)[i].videos) titleOf.emplace(video.path, i);
         ownBy.clear();
@@ -102,11 +105,10 @@ struct CatalogueModel {
         if (own == ownBy.end() || one.imdb.empty()) own = ownBy.find(NameOf(one));
         return own != ownBy.end() ? &(*titles)[own->second] : nullptr;
     }
-    // An add-on's title has nothing played: its first video.
     std::size_t NextOf(const Title& title) const {
         const std::less<const Title*> before;
         const bool own = !titles->empty() && !before(&title, titles->data()) && before(&title, titles->data() + titles->size());
-        return own ? next[static_cast<std::size_t>(&title - titles->data())] : 0;
+        return own ? next[static_cast<std::size_t>(&title - titles->data())] : NextVideo(title, films);
     }
     const Photon::Listing* ListingShown() const {
         const auto shown = std::ranges::find(listings, listing, &Photon::Listing::id);
@@ -120,9 +122,9 @@ struct CatalogueModel {
         const auto read = known.find(path);
         return read != known.end() ? read->second.get() : nullptr;
     }
-    double DurationOf(const std::string& path) const {
-        if (const Seen* const seen = SeenOf(path); seen != nullptr && seen->duration > 0.0) return seen->duration;
-        const Still* const read = KnownOf(path);
+    double DurationOf(const std::string& key) const {
+        if (const Seen* const seen = SeenOf(key); seen != nullptr && seen->duration > 0.0) return seen->duration;
+        const Still* const read = KnownOf(key);
         return read != nullptr ? read->duration : 0.0;
     }
     std::shared_ptr<Components::ScrollModel> ScrollOf(const std::string& page) {
@@ -261,9 +263,9 @@ std::shared_ptr<const Image> PosterShade() {
 }
 
 // The row that says how much was played: a symbol, the bar while it is partly played, and what is left.
-Element StatusRow(const CatalogueModel& model, const std::string& path) {
+Element StatusRow(const CatalogueModel& model, const std::string& key) {
     constexpr double kBar = 26.0, kThick = 4.0;
-    const Seen* const seen = model.SeenOf(path);
+    const Seen* const seen = model.SeenOf(key);
     const Watched watched = seen != nullptr ? WatchedOf(*seen) : Watched::No;
     std::vector<Element> row{C::SymbolImage(watched == Watched::Yes ? "checkmark" : "play.fill", 11.0, Symbol::MediumSemiboldScalars, White(kSecondary))};
     if (watched == Watched::Partly)
@@ -271,7 +273,7 @@ Element StatusRow(const CatalogueModel& model, const std::string& path) {
                              {C::Shape(C::ShapeKind::Capsule, White(0.2f)),
                               C::Shape(C::ShapeKind::Capsule, White(kSecondary)).Frame(std::max(PartPlayed(*seen) * kBar, 1.1 * kThick), kThick)})
                           .Frame(kBar, kThick));
-    row.push_back(Line(watched == Watched::Partly ? TimeText(*seen) : LengthText(model.DurationOf(path)), 13.0, White(kSecondary), Weight::Medium));
+    row.push_back(Line(watched == Watched::Partly ? TimeText(*seen) : LengthText(model.DurationOf(key)), 13.0, White(kSecondary), Weight::Medium));
     return HStack({.spacing = 6.0}, std::move(row));
 }
 
@@ -288,6 +290,7 @@ struct Card {
     std::optional<Seen> seen;      // as it was described, to tell when it is another
     std::string art = {};          // a picture's file in place of the film's own
     bool tall = false;             // a poster
+    std::string film = {};         // an add-on's film, by its key: the status is its own
     State<std::shared_ptr<const Still>> still = std::shared_ptr<const Still>();
     State<bool> pointed = false;
     // Another picture makes it another card: it keeps the one it has.
@@ -327,11 +330,11 @@ struct Card {
         if (!over.empty()) line(Line(over, 11.0, White(kFaded)), 8.0);
         line(Line(name, 15.0, kWhite), over.empty() ? 8.0 : 2.0);
         if (!under.empty()) line(Line(under, 13.0, White(kFaded)), 2.0);
-        if (status) line(StatusRow(*model, path), 4.0);
+        if (status) line(StatusRow(*model, film.empty() ? path : film), 4.0);
         return VStack({Leading, 0.0}, std::move(lines)).Frame(width, std::nullopt, {Leading, Top});
     }
     bool operator==(const Card& other) const {
-        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && !action == !other.action;
+        return id == other.id && path == other.path && over == other.over && name == other.name && under == other.under && status == other.status && width == other.width && seen == other.seen && art == other.art && tall == other.tall && film == other.film && !action == !other.action;
     }
 };
 
@@ -351,8 +354,8 @@ std::string EpisodeText(const Video& video) {
 
 std::string SeasonText(int season) { return season == 0 ? "Specials" : "Season " + std::to_string(season); }
 
-std::optional<Seen> SeenCopy(const CatalogueModel& model, const std::string& path) {
-    const Seen* const seen = model.SeenOf(path);
+std::optional<Seen> SeenCopy(const CatalogueModel& model, const std::string& key) {
+    const Seen* const seen = model.SeenOf(key);
     return seen != nullptr ? std::optional<Seen>(*seen) : std::nullopt;
 }
 
@@ -614,22 +617,28 @@ Element Information(const Model& model, const Title& title, const Video& video) 
 
 void Play(const CatalogueModel& model, const std::string& path, bool fromStart = false) { model.actions.open(PathOf(path), fromStart); }
 
-// The type and the id of an add-on's title (TitleOf); empty for one of the folders.
-std::pair<std::string, std::string> ToldOf(const std::string& title) {
-    constexpr std::string_view kTold = "add-on ";
-    const std::size_t slash = title.find('/');
-    if (!title.starts_with(kTold) || slash == std::string::npos) return {};
-    return {title.substr(kTold.size(), slash - kTold.size()), title.substr(slash + 1)};
-}
-// A film's one video has its title's id.
-std::string VideoOf(const Title& title, const Video& video) { return video.id.empty() ? ToldOf(title.id).second : video.id; }
-
 // "2025-07-14T04:00:00.000Z" as "Jul 14, 2025"; empty when it is no such day.
 std::string DayText(const std::string& released) {
     constexpr std::array<const char*, 12> kMonths{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     if (released.size() < 10 || released[4] != '-' || released[7] != '-') return {};
     const int month = std::atoi(released.substr(5, 2).c_str()), day = std::atoi(released.substr(8, 2).c_str());
     return month >= 1 && month <= 12 && day >= 1 ? std::string(kMonths[static_cast<std::size_t>(month - 1)]) + " " + std::to_string(day) + ", " + released.substr(0, 4) : std::string();
+}
+
+// Under a card of an add-on's film: how its opening goes, else `words`.
+std::string ToldNote(const CatalogueModel& model, const std::string& key, std::string words = {}) {
+    return model.opening == key ? "Opening\xE2\x80\xA6" : model.refused == key ? "It did not open" : std::move(words);
+}
+
+// What an add-on's film played before goes on with: itself, or the episode after it; none when it is over.
+std::optional<Photon::Film> GoingOn(const CatalogueModel& model, const Seen& film) {
+    const bool show = film.from->type == "series";
+    const Watched watched = WatchedOf(film);
+    if (watched != Watched::Yes) return show || watched == Watched::Partly ? film.from : std::nullopt;
+    const auto after = model.after.find(film.Key());
+    if (after == model.after.end()) return std::nullopt;
+    const Seen* const seen = model.SeenOf(after->second.Key());
+    return seen != nullptr && WatchedOf(*seen) == Watched::Yes ? std::nullopt : std::optional(after->second);
 }
 
 Element TitlePage(const Model& model, const Title& title) {
@@ -639,7 +648,8 @@ Element TitlePage(const Model& model, const Title& title) {
     const Video video = title.videos.empty() ? Video() : title.videos[next];
     const bool here = !video.path.empty();
     const bool offered = !here && model->offered(title);
-    const std::optional<Seen> seen = SeenCopy(*model, video.path);
+    const std::string key = KeyOf(title, video);
+    const std::optional<Seen> seen = SeenCopy(*model, key);
     const double played = seen ? PartPlayed(*seen) : 0.0;
     const bool show = title.kind == Title::Kind::Show;
 
@@ -669,8 +679,10 @@ Element TitlePage(const Model& model, const Title& title) {
         // A show has its episodes only once they are told.
         if (const std::string which = VideoOf(title, video); !show || !title.videos.empty()) {
             const bool opening = !model->opening.empty();
-            below(PlayButton{(opening ? "opening " : "told ") + title.id, opening ? "Opening\xE2\x80\xA6" : "Play", 0.0, opening ? "xmark" : "play.fill",
-                             [model = model.get(), which, opening] { opening ? model->GiveUp() : model->play(which); }}, 20.0);
+            std::vector<Element> buttons{PlayButton{(opening ? "opening " : "told ") + key, opening ? "Opening\xE2\x80\xA6" : played > 0.0 ? TimeText(*seen) : "Play", opening ? 0.0 : played, opening ? "xmark" : "play.fill",
+                                                    [model = model.get(), which, opening] { opening ? model->GiveUp() : model->play(which, false); }}};
+            if (!opening && played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), which] { model->play(which, true); }).Id("again " + key));
+            below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
             if (!model->refused.empty()) below(C::TextBlock(Words(model->why, 13.0, White(kFaded)), {.limit = 2, .widest = 280.0}), 10.0);
         }
     } else if (!here) {
@@ -693,9 +705,11 @@ Element TitlePage(const Model& model, const Title& title) {
             if (show && (i == 0 || title.videos[i - 1].season != each.season)) shelf.parts.push_back({i, SeasonText(each.season.value_or(1))});
             std::string label = show ? (each.title.empty() ? EpisodeText(each) : each.title) : Utf8(PathOf(each.path).stem());
             if (!here) {
-                shelf.cards.push_back(Card{model, each.id, {}, (each.season == 0 ? "SPECIAL " : "EPISODE ") + std::to_string(each.episode), std::move(label),
-                                           model->opening == each.id ? "Opening\xE2\x80\xA6" : model->refused == each.id ? "It did not open" : DayText(each.released), false, 0.0,
-                                           offered ? std::function<void()>([model = model.get(), which = each.id] { model->play(which); }) : std::function<void()>(), {}, std::nullopt, each.still});
+                const std::string film = KeyOf(title, each);
+                Card card{model, each.id, {}, (each.season == 0 ? "SPECIAL " : "EPISODE ") + std::to_string(each.episode), std::move(label), ToldNote(*model, film, DayText(each.released)), false, 0.0,
+                          offered ? std::function<void()>([model = model.get(), which = each.id] { model->play(which, false); }) : std::function<void()>(), {}, SeenCopy(*model, film), each.still};
+                card.film = film, card.status = card.seen && WatchedOf(*card.seen) != Watched::No;
+                shelf.cards.push_back(std::move(card));
                 continue;
             }
             shelf.cards.push_back(Card{model, each.path, each.path, show ? (each.season == 0 ? "SPECIAL " : "EPISODE ") + std::to_string(each.episode) : std::string(), std::move(label), {}, true, 0.0,
@@ -713,9 +727,22 @@ Element HomePage(const Model& model) {
     const auto put = [&](Shelf shelf) {
         if (!shelf.cards.empty()) shelves.push_back(std::move(shelf));
     };
+    std::set<std::string> told;   // the add-ons' titles met: a show is there once, by its last episode seen
     Shelf going{model, "going", "Continue Watching", {}};
     for (const Seen& film : model->films) {
         if (going.cards.size() == kShelfMost) break;
+        if (film.from) {
+            const std::string id = "add-on " + film.from->type + "/" + film.from->title;
+            if (!told.insert(id).second) continue;
+            const std::optional<Photon::Film> on = GoingOn(*model, film);
+            if (!on) continue;
+            const std::string key = on->Key();
+            Card card{model, id, {}, on->season ? Photon::EpisodeWords(*on->season, on->episode) : std::string(), on->name, ToldNote(*model, key, model->SeenOf(key) == nullptr ? "Next Episode" : ""), true, 0.0,
+                      [model = model.get(), on = *on] { model->goOn(on); }, {}, SeenCopy(*model, key), !on->still.empty() ? on->still : !on->backdrop.empty() ? on->backdrop : on->poster};
+            card.film = key, card.status = card.under.empty();   // one line or the other: the page stays where it is
+            going.cards.push_back(std::move(card));
+            continue;
+        }
         const auto place = model->titleOf.find(film.path);
         if (place == model->titleOf.end()) continue;
         // A show is there once, with the episode it goes on with.
@@ -841,7 +868,7 @@ struct PageView {
         std::vector<Element> layers{C::Shape(C::ShapeKind::Rectangle, kGround)};
         const Photon::Listing* const listing = model->ListingShown();
         const bool searches = model->Searches();
-        if (!searches && title == nullptr && model->titles->empty() && model->listings.empty()) {
+        if (!searches && title == nullptr && model->titles->empty() && model->listings.empty() && std::ranges::none_of(model->films, [](const Seen& film) { return film.from.has_value(); })) {
             layers.push_back(EmptyPage(model));
         } else {
             const std::string page = title != nullptr ? title->id : listing != nullptr ? listing->id : std::to_string(static_cast<int>(model->section));
@@ -889,7 +916,8 @@ CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::Add
         const auto [type, id] = ToldOf(title.id);
         return !id.empty() && Photon::Offers(addOns_.Active(), type, id);
     };
-    model_->play = [this](const std::string& video) { PlayTold(video); };
+    model_->play = [this](const std::string& video, bool fromStart) { PlayTold(video, fromStart); };
+    model_->goOn = [this](Photon::Film film) { Open({std::move(film)}); };
     model_->find = [this] { Find(); };
     model_->look = [this](const std::string& type, const std::string& id) { catalogues_.Look(type, id); };
     // Only Cinemeta is told the names of the person's files, while it is on (the pane says so).
@@ -911,6 +939,7 @@ CatalogueScreen::~CatalogueScreen() = default;
 
 void CatalogueScreen::Show(std::vector<Seen> films) {
     model_->films = std::move(films), model_->Index();
+    LookNext();
     if (model_->changed) model_->changed();
 }
 
@@ -929,22 +958,42 @@ void CatalogueScreen::Read() {
     const std::uint64_t before = std::exchange(revision_, addOns_.Revision());
     if (before != revision_ && !model_->words.empty()) Find();
     catalogues_.Ask(addOns_.Active());
+    LookNext();
     folders_.Read();
 }
 
-void CatalogueScreen::PlayTold(const std::string& video) {
-    if (!model_->told || model_->opening == video) return;
+void CatalogueScreen::LookNext() {
+    ended_.clear();
+    std::set<std::string> shows;
+    for (const Seen& film : model_->films) {
+        if (shows.size() == kShelfMost) break;
+        if (!film.from || film.from->type != "series" || !shows.insert(film.from->title).second) continue;
+        if (WatchedOf(film) != Watched::Yes || model_->after.contains(film.Key())) continue;
+        ended_.push_back(*film.from);
+        catalogues_.Look(film.from->type, film.from->title);
+    }
+}
+
+void CatalogueScreen::PlayTold(const std::string& video, bool fromStart) {
+    if (!model_->told) return;
     const Title& title = *model_->told;
     const auto [type, id] = ToldOf(title.id);
-    Photon::Wanted wanted{type, video, title.name, {}};
-    if (const auto at = std::ranges::find(title.videos, video, &Video::id); at != title.videos.end() && at->season)
-        wanted.name += " \xC2\xB7 " + (*at->season == 0 ? "Special " : "S" + std::to_string(*at->season) + ", E") + std::to_string(at->episode);
+    Photon::Wanted wanted{{type, id, video}, {}, fromStart};
+    Photon::Film& film = wanted.film;
+    film.name = title.name, film.poster = title.poster, film.backdrop = title.backdrop;
+    if (const auto at = std::ranges::find(title.videos, video, &Video::id); at != title.videos.end()) film.season = at->season, film.episode = at->episode, film.still = at->still;
     // What is told of a title may say where it is, and which of its videos is the film.
     if (const std::shared_ptr<const Photon::Meta> meta = catalogues_.Looked(type, id)) {
-        if (video == id) wanted.video = Photon::VideoToPlay(*meta).value_or(id);
-        if (const auto at = std::ranges::find(meta->videos, wanted.video, &Photon::Video::id); at != meta->videos.end()) wanted.streams = at->streams;
+        if (video == id) film.video = Photon::VideoToPlay(*meta).value_or(id);
+        if (const auto at = std::ranges::find(meta->videos, film.video, &Photon::Video::id); at != meta->videos.end()) wanted.streams = at->streams, film.within = !at->streams.empty();
     }
-    model_->opening = video, model_->refused.clear();
+    Open(std::move(wanted));
+}
+
+void CatalogueScreen::Open(Photon::Wanted wanted) {
+    const std::string key = wanted.film.Key();
+    if (model_->opening == key) return;
+    model_->opening = key, model_->refused.clear();
     actions_.openTold(std::move(wanted));
     if (model_->changed) model_->changed();
     actions_.redraw();
@@ -967,6 +1016,16 @@ void CatalogueScreen::DeliverAddOns() {
     if (Photon::Listings found = search_.Read(); found != model_->found) model_->found = std::move(found), changed = true;
     if (const bool searching = search_.Asking(); std::exchange(model_->searching, searching) != searching) changed = true;
     if (std::vector<std::string> silent = search_.Silent(); silent != model_->silent) model_->silent = std::move(silent), changed = true;
+    std::erase_if(ended_, [&](const Photon::Film& last) {
+        const std::shared_ptr<const Photon::Meta> meta = catalogues_.Looked(last.type, last.title);
+        if (!meta) return false;
+        if (const Photon::Video* const next = Photon::NextVideo(*meta, last.video, Photon::NowText())) {
+            Photon::Film film = last;
+            film.video = next->id, film.season = next->season, film.episode = next->episode.value_or(0), film.still = next->thumbnail, film.within = !next->streams.empty();
+            model_->after.insert_or_assign(last.Key(), std::move(film)), changed = true;
+        }
+        return true;
+    });
     // More is told of the title shown than its catalogue did.
     if (model_->told && model_->told->id == model_->title) {
         const auto [type, id] = ToldOf(model_->title);

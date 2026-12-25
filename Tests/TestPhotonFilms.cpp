@@ -128,7 +128,7 @@ TEST_CASE("films: a wait for the network ends at once when it is halted or let g
 
 TEST_CASE("films: the first add-on that has a film is waited for, but not for long") {
     const Addon good = At(""), slow = At("/fault/stall"), broken = At("/fault/server");
-    const Wanted clip {"movie", "lumen:clip", "Clip", {}};
+    const Wanted clip {{"movie", "lumen:clip", "lumen:clip"}};
     CHECK(Offers({good}, "movie", "lumen:clip"));
     CHECK_FALSE(Offers({good}, "movie", "other:clip"));
     CHECK(FindStreams({broken, good}, clip, {}).streams.size() == 3);
@@ -145,16 +145,49 @@ TEST_CASE("films: the first add-on that has a film is waited for, but not for lo
     CHECK(Clock::now() - again < 1s);
 }
 
+TEST_CASE("films: one goes on with the file it was, else with one of its group") {
+    const Addon good = At(""), slow = At("/fault/stall");
+    Wanted episode {{"series", "lumen:show", "lumen:show:1:2"}};
+    const auto first = [&](const std::vector<Addon>& addOns) {
+        const FoundStreams found = FindStreams(addOns, episode, {}, 300ms);
+        REQUIRE(found.streams.size() == 2);
+        return found.streams[0].name;
+    };
+    CHECK(first({good}) == "360p");
+    episode.film.group = "lumen-hls";
+    CHECK(first({good}) == "hls");
+    episode.film.file = "clip.mp4";
+    CHECK(first({good}) == "360p");
+    // Found, no other is waited for, though it comes before; not found, one that is late is.
+    Clock::time_point began = Clock::now();
+    CHECK(first({slow, good}) == "360p");
+    CHECK(Clock::now() - began < 250ms);
+    episode.film.file = "gone.mp4";
+    began = Clock::now();
+    CHECK(first({good, slow}) == "hls");
+    CHECK(Clock::now() - began >= 300ms);
+}
+
+TEST_CASE("films: the streams that come with what is told of a title are had again") {
+    Wanted wanted {{"movie", "lumen:within", "lumen:within:film"}};
+    CHECK(FindStreams({At("")}, wanted, {}).streams.empty());
+    wanted.film.within = true;
+    const FoundStreams found = FindStreams({At("")}, wanted, {});
+    REQUIRE(found.streams.size() == 1);
+    CHECK(found.streams[0].name == "within");
+}
+
 TEST_CASE("films: why there is none") {
     const Addon good = At("");
-    const Wanted none {"movie", "lumen:filler1", "None", {}};
+    const Wanted none {{"movie", "lumen:filler1", "lumen:filler1"}};
     CHECK(FindStreams({good}, none, {}).why == "None of your add-ons has it.");
     CHECK(FindStreams({At("/fault/server")}, none, {}).why == "Your add-ons did not answer.");
     Stream torrent;
     torrent.kind = Stream::Kind::Torrent, torrent.address = "0123";
-    const FoundStreams found = FindStreams({good}, {"movie", "lumen:clip", "Clip", {torrent}}, {});
+    const FoundStreams found = FindStreams({good}, {{"movie", "lumen:clip", "lumen:clip"}, {torrent}}, {});
     CHECK(found.streams.empty());
     CHECK(found.why.contains("torrent"));
+    CHECK(FindStreams({}, none, {}).why == "None of your add-ons has it.");
     std::stop_source stop;
     stop.request_stop();
     CHECK(FindStreams({At("/fault/stall")}, none, stop.get_token()).streams.empty());

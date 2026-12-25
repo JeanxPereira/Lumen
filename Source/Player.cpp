@@ -126,7 +126,7 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
           Redraw();
       })),
       note_(assets_),
-      start_(assets_, {[this](const std::filesystem::path& film) { Change(film); }, [this] { Choose(); }, [this] { Browse(true); }, [this] { Redraw(); }}),
+      start_(assets_, {[this](const Seen& film) { film.from ? Change(Photon::Wanted{*film.from}) : Change(PathOf(film.path)); }, [this] { GiveUp(); }, [this] { Choose(); }, [this] { Browse(true); }, [this] { Redraw(); }}),
       catalogue_(assets_, *addOns_, {[this](const std::filesystem::path& film, bool fromStart) {
                                if (std::optional<Seen> seen = fromStart ? library_.Find(PathText(film)) : std::nullopt) seen->position = 0.0, library_.Remember(std::move(*seen));
                                Change(film);
@@ -165,10 +165,17 @@ Size Player::Body() const {
 }
 
 std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, Place film) {
-    const std::string kept = film.Remote() ? std::string() : PathText(film.file);
+    const bool remote = film.Remote(), fromStart = film.fromStart;
+    const std::string kept = film.film ? film.film->Key() : remote ? std::string() : PathText(film.file);
     auto made = std::make_unique<Showing>(std::move(media), std::move(film), menus_, assets_, [this] { Redraw(); });
-    if (remembers_ && !kept.empty())
-        if (const std::optional<Seen> seen = library_.Find(kept)) made->TakeUp(*seen);
+    // What comes from an address with no length is no film to go back into: a channel.
+    made->keeps = !kept.empty() && (!remote || made->media->Duration() > 0.0);
+    if (std::optional<Seen> seen = remembers_ && made->keeps ? library_.Find(kept) : std::nullopt) {
+        // A server that has not the film yet may send a short one that says so: where the film was left stays.
+        if (remote && made->media->Duration() < seen->duration * 0.5) made->keeps = false;
+        if (fromStart) seen->position = 0.0;
+        if (made->keeps) made->TakeUp(*seen);
+    }
     for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
     return made;
 }
@@ -182,19 +189,22 @@ void Player::OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem
     }, false);
 }
 
-void Player::Change(Photon::Wanted film) {
+void Player::Change(Photon::Wanted film, bool told) {
+    if (remembers_) GoOnWith(film.film, library_.Films());
     OpenNext(inbox_, [film = std::move(film), addOns = addOns_->Active()](std::stop_token stop, Place* place, std::string* why) -> std::shared_ptr<Media> {
         constexpr std::size_t kTried = 4;   // of the streams found: a link may have expired, or be no film
         const Photon::FoundStreams found = Photon::FindStreams(addOns, film, stop);
         *why = found.why;
         for (std::size_t i = 0; i < found.streams.size() && i < kTried && !stop.stop_requested(); ++i) {
-            *place = {{}, {found.streams[i].address, found.streams[i].requestHeaders}, film.name};
+            const Photon::Stream& stream = found.streams[i];
+            *place = {{}, {stream.address, stream.requestHeaders}, film.film.Words(), film.film, film.fromStart};
+            place->film->file = Photon::FileOf(stream), place->film->group = stream.bingeGroup;
             std::string refused;
             if (std::shared_ptr<Media> media = Media::Open(*place, stop, &refused)) return media;
             if (why->empty()) *why = std::move(refused);   // the likeliest one's
         }
         return nullptr;
-    }, true);
+    }, told);
 }
 
 void Player::GiveUp() {
@@ -261,7 +271,7 @@ void Player::TakeNext(Render::Layer& parent) {
     if (media) {
         media->SetVolume(volume_), media->SetMuted(muted_);
         next = Make(std::move(media), std::move(place));
-        catalogue_.Refused({});
+        catalogue_.Refused({}), start_.Refused({});
     }
     Components::ArrangeSublayers(parent, {});
     note_.Release();
@@ -288,7 +298,7 @@ void Player::ShowFilms() {
 void Player::Browse(bool catalogue) {
     if (browsing_ == catalogue) return;
     if (browsing_) catalogue_.GiveUp(), catalogue_.Release();
-    else start_.Release();
+    else start_.GiveUp(), start_.Release();
     browsing_ = catalogue;
     if (browsing_) catalogue_.Read();
     ShowFilms(), Redraw();
@@ -340,7 +350,7 @@ void Player::Remember() {
     std::optional<Seen> now;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (!showing_ || showing_->place.Remote()) return;
+        if (!showing_ || !showing_->keeps) return;
         now = showing_->Now();
     }
     library_.Remember(std::move(*now));
@@ -385,14 +395,14 @@ bool Player::Draw(Platform::WindowRenderer& renderer, Render::Layer& parent, Siz
 }
 
 bool Player::DrawStart(const Stage& stage, std::vector<Render::Layer*>& order, std::string* error) {
+    bool changed = false;
+    std::optional<std::string> refusal;
+    {
+        const std::lock_guard<std::mutex> lock(inbox_->mutex);
+        changed = browsing_ && std::exchange(inbox_->folders, false), refusal = std::exchange(inbox_->refusal, std::nullopt);
+    }
+    if (refusal) browsing_ ? catalogue_.Refused(std::move(*refusal)) : start_.Refused(std::move(*refusal));
     if (browsing_) {
-        bool changed = false;
-        std::optional<std::string> refusal;
-        {
-            const std::lock_guard<std::mutex> lock(inbox_->mutex);
-            changed = std::exchange(inbox_->folders, false), refusal = std::exchange(inbox_->refusal, std::nullopt);
-        }
-        if (refusal) catalogue_.Refused(std::move(*refusal));
         if (changed) catalogue_.Read();
         return catalogue_.Update(stage, order, error);
     }
@@ -561,11 +571,15 @@ std::vector<Components::MenuItem> Player::RecentItems() {
     constexpr std::size_t kShown = 10;
     std::vector<MenuItem> items;
     if (!remembers_) return items;
-    const std::string current = showing_ && !showing_->place.Remote() ? PathText(showing_->place.file) : std::string();
+    const std::string current = !showing_ ? std::string() : showing_->place.film ? showing_->place.film->Key() : PathText(showing_->place.file);
     for (const Seen& film : library_.Films()) {
-        if (film.path == current || items.size() == kShown) continue;
+        if (film.Key() == current || items.size() == kShown) continue;
         MenuItem made;
-        made.title = film.title, made.action = [this, path = film.path] { Change(PathOf(path)); };
+        made.title = film.title, made.action = [this, film] {
+            if (!film.from) Change(PathOf(film.path));
+            else if (!showing_ && !browsing_) start_.Open(film.Key());   // it says how the opening goes
+            else Change(Photon::Wanted{*film.from}, false);
+        };
         items.push_back(std::move(made));
     }
     if (items.empty()) return items;

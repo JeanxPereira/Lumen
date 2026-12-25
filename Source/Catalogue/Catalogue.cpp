@@ -3,6 +3,7 @@
 #include "Catalogue/FileName.h"
 #include "Library.h"
 #include "Media/Kinds.h"
+#include "Photon/Film.h"
 
 #include <algorithm>
 #include <climits>
@@ -23,6 +24,21 @@ bool Extra(const std::filesystem::path& file) {
 }
 
 } // namespace
+
+std::pair<std::string, std::string> ToldOf(const std::string& title) {
+    constexpr std::string_view kTold = "add-on ";
+    const std::size_t slash = title.find('/');
+    if (!title.starts_with(kTold) || slash == std::string::npos) return {};
+    return {title.substr(kTold.size(), slash - kTold.size()), title.substr(slash + 1)};
+}
+
+std::string VideoOf(const Title& title, const Video& video) { return video.id.empty() ? ToldOf(title.id).second : video.id; }
+
+std::string KeyOf(const Title& title, const Video& video) {
+    if (!video.path.empty()) return video.path;
+    const auto [type, id] = ToldOf(title.id);
+    return Photon::KeyOf(type, id, VideoOf(title, video));
+}
 
 std::vector<int> Seasons(const Title& show) {
     std::vector<int> seasons;

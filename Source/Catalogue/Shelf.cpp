@@ -2,11 +2,22 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string_view>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
 namespace Lumen {
+
+namespace {
+
+// Whether a show goes on with the episode after one.
+bool GoesOn(const Title& show, std::size_t at, const std::string& now) {
+    if (at + 1 >= show.videos.size()) return false;
+    const Video& next = show.videos[at + 1];
+    return !next.path.empty() || (next.released <= now && (next.season != 0 || show.videos[at].season == 0));
+}
+
+} // namespace
 
 std::size_t ColumnsOf(GridStyle style, double width) {
     constexpr std::size_t kWide[] = {3, 4, 5}, kLibrary[] = {3, 3, 4}, kPoster[] = {5, 6, 8};
@@ -36,19 +47,20 @@ std::size_t NextVideo(const Title& title, const std::vector<Seen>& films) {
 }
 
 std::vector<std::size_t> NextVideos(const std::vector<Title>& titles, const std::vector<Seen>& films) {
-    std::unordered_map<std::string_view, std::pair<std::size_t, std::size_t>> places;
+    std::unordered_map<std::string, std::pair<std::size_t, std::size_t>> places;
     for (std::size_t i = 0; i < titles.size(); ++i)
-        for (std::size_t j = 0; j < titles[i].videos.size(); ++j) places.emplace(titles[i].videos[j].path, std::pair(i, j));
+        for (std::size_t j = 0; j < titles[i].videos.size(); ++j) places.emplace(KeyOf(titles[i], titles[i].videos[j]), std::pair(i, j));
     std::vector<std::size_t> next(titles.size(), 0);
+    const std::string now = Photon::NowText();
     std::vector<bool> told(titles.size(), false);
     for (const Seen& film : films) {   // the last played first
-        const auto place = places.find(film.path);
+        const auto place = places.find(film.Key());
         if (place == places.end()) continue;
         const auto [title, at] = place->second;
         if (told[title]) continue;
         told[title] = true;
         const bool on = WatchedOf(film) == Watched::Yes && titles[title].kind == Title::Kind::Show;
-        next[title] = !on ? at : at + 1 < titles[title].videos.size() ? at + 1 : 0;
+        next[title] = !on ? at : GoesOn(titles[title], at, now) ? at + 1 : 0;
     }
     return next;
 }

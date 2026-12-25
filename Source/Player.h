@@ -56,8 +56,9 @@ public:
     // Another film in this one's place, opened on a thread of its own while this one goes on; the last asked for wins. A file that is no
     // film is told to the person, and this one stays. Any thread.
     void Change(const std::filesystem::path& film);
-    // The same for a film an add-on lists: the add-ons are asked where it is. The catalogue says why when it does not open.
-    void Change(Photon::Wanted film);
+    // The same for a film an add-on lists: the add-ons are asked where it is. `told`: the catalogue or the start screen says why when it does
+    // not open, else a dialog does.
+    void Change(Photon::Wanted film, bool told = true);
     // What is being opened is no longer wanted.
     void GiveUp();
     // The film put away and the start screen shown, at the next frame.
@@ -89,7 +90,7 @@ private:
     // A film with the window it is in, taken up where it was left.
     std::unique_ptr<Showing> Make(std::shared_ptr<Media> media, Place film);
     static void OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film);
-    // `open` is called on the thread and gives the film with its place, or why not; `told`: the catalogue is told that, else a dialog says it.
+    // `open` is called on the thread and gives the film with its place, or why not; `told`: what is shown without a film is told that, else a dialog says it.
     using Opens = std::function<std::shared_ptr<Media>(std::stop_token stop, Place* place, std::string* why)>;
     static void OpenNext(const std::shared_ptr<Inbox>& inbox, Opens open, bool told);
     // The film that waits, if one does, or the start screen, in the place of what is under `parent`.

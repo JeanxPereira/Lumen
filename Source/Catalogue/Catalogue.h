@@ -8,6 +8,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Lumen {
@@ -35,6 +36,13 @@ struct Title {
     std::vector<std::string> genres = {}, directors = {}, cast = {};
     bool operator==(const Title&) const = default;
 };
+
+// The type and the id of an add-on's title (TitleOf in Told.h, "add-on type/id"); empty for one of the folders.
+std::pair<std::string, std::string> ToldOf(const std::string& title);
+// The id an add-on's video is asked by: a film's one video has its title's.
+std::string VideoOf(const Title& title, const Video& video);
+// What the films played know a title's video by (Seen::Key): its path, or an add-on's ids.
+std::string KeyOf(const Title& title, const Video& video);
 
 // A show's seasons, in order, the specials (0) last.
 std::vector<int> Seasons(const Title& show);

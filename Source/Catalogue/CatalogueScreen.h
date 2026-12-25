@@ -5,9 +5,8 @@
 // lies beside them or from the add-ons (Photon), whose catalogues follow the person's own shelves. Search is a row of the sidebar as it is there;
 // what its page looks like is not read, and is Lumen's own.
 //
-// Open seams: AddOnResume (where an add-on's film was left is not kept), StreamChoice (the first stream that opens is played), ShelfPan (a shelf turns by its arrows
-// alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read),
-// BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
+// Open seams: StreamChoice (the first stream that opens is played), ShelfPan (a shelf turns by its arrows alone; a touchpad's pan across it
+// does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read), BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
 #include "Catalogue/Folders.h"
 #include "Controls/Style.h"
 #include "Library.h"
@@ -78,7 +77,9 @@ public:
 private:
     void Deliver();
     void DeliverAddOns();
-    void PlayTold(const std::string& video);
+    void PlayTold(const std::string& video, bool fromStart = false);
+    void Open(Photon::Wanted wanted);
+    void LookNext();   // the add-ons asked what comes after the last episode seen of each show
     void Find();   // the add-ons asked for the words
 
     std::filesystem::path assets_;
@@ -89,6 +90,7 @@ private:
     std::unique_ptr<Glassier::Components::ControlLayers> glass_;
     bool made_ = false;
     const Photon::AddOns& addOns_;
+    std::vector<Photon::Film> ended_;  // the shows' last episodes, seen to their end, whose next is not known yet
     std::uint64_t revision_ = 0;       // the add-ons' when they were last asked; 0: the library was not opened
     std::unique_ptr<Stills> stills_;   // last: their threads ask for frames
     std::array<std::unique_ptr<Stills>, 4> fetched_;   // the pictures that have to be fetched, some at a time

@@ -24,6 +24,7 @@ double TurnShelf(double offset, bool forward, double card, std::size_t count, do
 double ShelfEnd(double card, std::size_t count, double width);
 
 // The video a title goes on with: the one last played if it is not over, else the one after it; the first when none was played or all are over.
+// After an add-on's episode comes no special, and none that is not out yet.
 std::size_t NextVideo(const Title& title, const std::vector<Seen>& films);
 // The same for each of the titles, in one passage over the films.
 std::vector<std::size_t> NextVideos(const std::vector<Title>& titles, const std::vector<Seen>& films);

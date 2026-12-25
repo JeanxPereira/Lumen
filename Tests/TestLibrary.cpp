@@ -53,6 +53,45 @@ TEST_CASE("library: the films come back as they were kept") {
     CHECK(PathText(PathOf(films[0].path)) == films[0].path);
 }
 
+namespace {
+
+Seen Episode(const char* id, int number, double position, const char* file = "", const char* group = "") {
+    Photon::Film film{"series", "tt1", id, "Show", 1, number};
+    film.file = file, film.group = group;
+    return {{}, film.Words(), position, 2700.0, 0, std::nullopt, false, film};
+}
+
+} // namespace
+
+TEST_CASE("library: an add-on's film is kept by its ids, whatever its stream") {
+    std::vector<Seen> films;
+    PutFirst(films, Episode("tt1:1:1", 1, 2690.0, "a.mkv"), 9);
+    PutFirst(films, Episode("tt1:1:2", 2, 100.0, "b.mkv"), 9);
+    PutFirst(films, Episode("tt1:1:1", 1, 50.0, "c.mkv"), 9);
+    REQUIRE(films.size() == 2);
+    CHECK(films[0].from->file == "c.mkv");
+    CHECK(films[0].played);
+    CHECK(films[0].title == "Show \xC2\xB7 S1, E1");
+    films.push_back({"D:\\a.mkv", "A", 1.0, 2.0, 0, std::nullopt, false});
+    films[0].from->poster = "https://a/p.jpg", films[0].from->within = true;
+    CHECK(FromValue(ToValue(films)) == films);
+    // A film of theirs is one whatever its video; an episode is not.
+    CHECK(Photon::KeyOf("movie", "tt2", "x") == Photon::KeyOf("movie", "tt2", "y"));
+    CHECK(Photon::KeyOf("series", "tt1", "x") != Photon::KeyOf("series", "tt1", "y"));
+}
+
+TEST_CASE("library: a show goes on in the version it was seen in") {
+    const std::vector<Seen> films = {Episode("tt1:1:2", 2, 100.0, "b.mkv", "1080p"), Episode("tt1:1:1", 1, 2690.0, "a.mkv", "720p")};
+    Photon::Film next{"series", "tt1", "tt1:1:3"}, again{"series", "tt1", "tt1:1:1"}, other{"series", "tt9", "tt9:1:1"};
+    next.file = "b.mkv";   // as it is copied from the last one
+    for (Photon::Film* const film : {&next, &again, &other}) GoOnWith(*film, films);
+    CHECK(next.file.empty());
+    CHECK(next.group == "1080p");
+    CHECK(again.file == "a.mkv");
+    CHECK(again.group == "720p");
+    CHECK(other.group.empty());
+}
+
 TEST_CASE("library: the time a film has left, or its length when it starts again") {
     const auto text = [](double position, double duration) { return TimeText({"a", "A", position, duration, 0, std::nullopt, false}); };
     CHECK(text(2400.0, 6720.0) == "1 h 12 min left");

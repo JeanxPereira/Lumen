@@ -13,28 +13,46 @@ namespace {
 
 bool Any(const std::vector<Stream>& streams) { return std::ranges::any_of(streams, &Stream::Playable); }
 
+// How near a stream is to the one a film goes on with: the same file, one of its group, another.
+int Away(const Stream& stream, const Film& film) {
+    if (!film.file.empty() && FileOf(stream) == film.file) return 0;
+    return !film.group.empty() && stream.bingeGroup == film.group ? 1 : 2;
+}
+
 } // namespace
 
 bool Offers(const std::vector<Addon>& addOns, const std::string& type, const std::string& id) {
     return std::ranges::any_of(addOns, [&](const Addon& each) { return each.manifest.Supports({"stream", type, id, {}}); });
 }
 
+std::string FileOf(const Stream& stream) { return !stream.videoHash.empty() ? stream.videoHash : stream.filename; }
+
 FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted, std::stop_token stop, std::chrono::milliseconds grace) {
+    const Film& film = wanted.film;
     std::vector<std::optional<StreamsAnswer>> answers(addOns.size());
-    if (!wanted.streams.empty()) {
-        answers.assign(1, StreamsAnswer {0, {}, wanted.streams});
+    std::vector<Stream> within = wanted.streams;
+    if (Meta meta; within.empty() && film.within && !AskMeta(addOns, film.type, film.title, stop, &meta))
+        if (const auto at = std::ranges::find(meta.videos, film.video, &Video::id); at != meta.videos.end()) within = at->streams;
+    if (!within.empty()) {
+        answers.assign(1, StreamsAnswer {0, {}, std::move(within)});
     } else {
         std::mutex mutex;
         std::condition_variable_any changed;
         std::stop_source enough;
         const std::stop_callback given(stop, [&] { enough.request_stop(); });
-        // Whether one has it, and every one before it has answered. Under the mutex.
+        // The nearest there can be to what it goes on with.
+        const int nearest = !film.file.empty() ? 0 : !film.group.empty() ? 1 : 2;
+        // Whether one has it, and none is left that comes before: the ones before it in the order, or any while what it goes on with was not
+        // found. Under the mutex.
         const auto found = [&] { return std::ranges::any_of(answers, [](const auto& each) { return each && Any(each->streams); }); };
         const auto decided = [&] {
+            bool near = nearest == 2;
+            for (const auto& each : answers) near = near || (each && std::ranges::any_of(each->streams, [&](const Stream& stream) { return stream.Playable() && Away(stream, film) <= nearest; }));
+            if (nearest < 2 && near) return true;
             for (std::size_t i = 0; i < addOns.size(); ++i) {
-                if (!addOns[i].manifest.Supports({"stream", wanted.type, wanted.video, {}})) continue;
+                if (!addOns[i].manifest.Supports({"stream", film.type, film.video, {}})) continue;
                 if (!answers[i]) return false;
-                if (Any(answers[i]->streams)) return true;
+                if (near && Any(answers[i]->streams)) return true;
             }
             return false;
         };
@@ -42,7 +60,7 @@ FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted,
             std::unique_lock<std::mutex> lock(mutex);
             if (changed.wait(lock, over, found) && !changed.wait_for(lock, over, grace, decided) && !over.stop_requested()) enough.request_stop();
         });
-        AskStreams(addOns, wanted.type, wanted.video, enough.get_token(), [&](StreamsAnswer answer) {
+        AskStreams(addOns, film.type, film.video, enough.get_token(), [&](StreamsAnswer answer) {
             const std::lock_guard<std::mutex> lock(mutex);
             const std::size_t at = answer.addon;
             answers[at] = std::move(answer);
@@ -51,7 +69,8 @@ FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted,
         });
     }
     FoundStreams result;
-    bool offered = false, torrents = false, answered = false;
+    // With no one to ask, no one was silent.
+    bool offered = false, torrents = false, answered = !film.within && !Offers(addOns, film.type, film.video);
     for (const std::optional<StreamsAnswer>& each : answers) {
         if (!each) continue;
         answered = answered || !each->failure || each->failure.fault == Fault::NotFound;
@@ -60,6 +79,7 @@ FoundStreams FindStreams(const std::vector<Addon>& addOns, const Wanted& wanted,
             if (stream.Playable()) result.streams.push_back(stream);
         }
     }
+    std::ranges::stable_sort(result.streams, {}, [&](const Stream& stream) { return Away(stream, film); });
     if (!result.streams.empty()) return result;
     result.why = torrents   ? "Your add-ons only have it as a torrent, which Lumen does not play."
                  : offered  ? "Your add-ons only have it on another site or app."

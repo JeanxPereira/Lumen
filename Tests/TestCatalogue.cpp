@@ -134,6 +134,22 @@ TEST_CASE("shelf: a show goes on with the episode after the last one seen") {
     CHECK(NextVideo(show, {seen("3", 2700.0)}) == 0);
 }
 
+TEST_CASE("shelf: an add-on's show goes on with what is out, and not into its specials") {
+    Title show{Title::Kind::Show, "add-on series/tt1", "Show", 0, {}};
+    const auto add = [&](const char* id, int season, int episode, const char* released) {
+        Video video{{}, season, episode, episode, {}};
+        video.id = id, video.released = released;
+        show.videos.push_back(video);
+    };
+    add("a", 1, 1, "2020-01-01T00:00:00.000Z"), add("b", 1, 2, "2020-01-08T00:00:00.000Z"), add("c", 0, 1, "2020-01-01T00:00:00.000Z");
+    const auto seen = [](const char* id, double position) { return Seen{{}, "Show", position, 2700.0, 0, std::nullopt, false, Photon::Film{"series", "tt1", id}}; };
+    CHECK(NextVideo(show, {seen("b", 100.0)}) == 1);
+    CHECK(NextVideo(show, {seen("a", 2700.0)}) == 1);
+    CHECK(NextVideo(show, {seen("b", 2700.0)}) == 0);
+    show.videos[1].released = "2999-01-01T00:00:00.000Z";
+    CHECK(NextVideo(show, {seen("a", 2700.0)}) == 0);
+}
+
 TEST_CASE("artwork: an .nfo's words") {
     const std::optional<Nfo> film = ReadNfo("\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<!-- made <by> hand -->\n<movie>\n <title>Am&#233;lie &amp; co</title><title>second</title><plot><![CDATA[She <helps>.]]></plot>"
                                             "<mpaa>Rated R</mpaa><premiered>2001-04-25</premiered><genre>Comedy / Romance</genre><genre>Drama</genre><thumb/>"

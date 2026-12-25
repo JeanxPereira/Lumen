@@ -26,14 +26,14 @@ struct Showing {
 
     // The window's size for it: the picture's, no larger than 1280 by 720.
     Glassier::Size Body() const;
-    // A file as the library keeps it now, and taken up as it was left. A film from an address is not kept (open seam: what names it is not its
-    // address, which expires).
+    // The film as the library keeps it now, and taken up as it was left; its tracks too, when it is the same file.
     Seen Now() const;
     void TakeUp(const Seen& seen);
     void Release();
 
     std::shared_ptr<Media> media;
     Place place;
+    bool keeps = true;   // the library is told of it
     VideoLayer video;
     Captions captions;
     AvControls av;

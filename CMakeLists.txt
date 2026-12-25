@@ -37,6 +37,7 @@ add_library(LumenPlayer STATIC
     Source/Photon/AddOnsPane.cpp
     Source/Photon/Catalogues.cpp
     Source/Photon/Client.cpp
+    Source/Photon/Film.cpp
     Source/Photon/FilmAhead.cpp
     Source/Photon/FindStreams.cpp
     Source/Photon/Kept.cpp
@@ -91,7 +92,7 @@ ffmpeg_copy_runtime(LumenCheck)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestCatalogue.cpp Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Folders.cpp Source/Catalogue/Shelf.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
+add_executable(LumenTests Tests/TestCatalogue.cpp Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Folders.cpp Source/Catalogue/Shelf.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Photon/Film.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)
@@ -100,7 +101,7 @@ target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
 add_test(NAME LumenTests COMMAND LumenTests)
 
 # The add-ons: what is read of them, and asked over the network of a server of the test's own, which needs Node.
-add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp)
+add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Film.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp)
 target_include_directories(PhotonTests PRIVATE Source)
 target_link_libraries(PhotonTests PRIVATE GlassierApp FFmpeg doctest::doctest_with_main)
 glassier_target_warnings(PhotonTests)
