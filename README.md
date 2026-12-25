@@ -58,8 +58,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   Search (Ctrl+F in the library) looks through the folders by name and asks every add-on that can be searched for the words typed, once they
   stand for a moment; it shows the first page each one gives.
   While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack.
-- After an episode comes the next: a card over the credits offers it (from the chapter that names them, else for the last half minute), Return
-  plays it, Escape puts it away, and it begins by itself when the film ends, unless the settings say not to. It is the next file of the show
+- After an episode comes the next: a card over the credits offers it (from the chapter that names them, else from the
+  music another episode of the season ends with too, else for the last half minute), Return plays it, Escape puts it away, and it begins by itself when the film ends, unless the settings say not to. It is the next file of the show
   in its folder or its next season's, or what an add-on tells follows; it keeps the speed and the window.
   In the TV style it is a page, as the TV app's: the film goes on small in a corner, and the next one begins once a countdown of ten seconds is over;
   a click on the film, or Escape, goes back to it.

@@ -64,6 +64,8 @@ private:
     void Open(bool byItself);
     bool Begins() const { return begins_ && PlaysOn() && actions_.goesOn(); }
     bool Counts() const { return paged_ && Offered() && !opening_ && !refused_ && Begins(); }
+    // Where the credits begin, by their sound, looked for on a thread once the film is half over.
+    void SeekCredits();
     void AskPictures(const Following& next);
     void Tell(const Stage& stage);
 
@@ -72,6 +74,7 @@ private:
     std::shared_ptr<Board> board_;
     std::shared_ptr<OfferModel> model_;
     std::optional<double> from_, pageFrom_;       // the second each is offered from
+    std::filesystem::path unread_;               // the film's file, while its credits are to be looked for
     const bool begins_;           // by itself, unless the person does not want that
     bool paged_ = false;          // the page and not the card
     bool away_ = false;           // put away

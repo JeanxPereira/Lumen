@@ -20,12 +20,19 @@ inline constexpr double kPrintSeconds = static_cast<double>(kPrintStep) / kPrint
 // One for each step; 0 where it is silent.
 std::vector<std::uint32_t> PrintOf(std::span<const float> samples);
 
-// The first `seconds` of a file's sound, and no more than its first half, on the calling thread; empty when it has none or cannot be read.
-std::vector<std::uint32_t> ReadPrint(const std::filesystem::path& file, double seconds, std::stop_token stop);
+// A part of a file's sound, from this second of the film on.
+struct SoundPrint {
+    double from = 0.0;
+    std::vector<std::uint32_t> moments;
+    double End() const { return from + static_cast<double>(moments.size()) * kPrintSeconds; }
+};
+enum class FilmPart { Beginning, Ending };
+// The first or the last `seconds` of it, and no more than that half, on the calling thread; empty when it has none or cannot be read.
+SoundPrint ReadPrint(const std::filesystem::path& file, FilmPart part, double seconds, std::stop_token stop);
 
-// The longest sound two have in common, of `least` to `most` seconds: where it begins and ends in the first, in seconds.
+// The longest sound two have in common, of `least` to `most` seconds: where it begins and ends in the first, and begins in the other, in seconds.
 struct Common {
-    double from = 0.0, to = 0.0;
+    double from = 0.0, to = 0.0, other = 0.0;
 };
 std::optional<Common> CommonSound(std::span<const std::uint32_t> one, std::span<const std::uint32_t> other, double least, double most);
 
