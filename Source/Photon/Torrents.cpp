@@ -220,6 +220,9 @@ void Shop::Begin() {
     with.set_bool(lt::settings_pack::close_redundant_connections, false);
     // What is kept is taken at the word of what was written down: a film of 50 GB is not read whole to be opened.
     with.set_bool(lt::settings_pack::no_recheck_incomplete_resume, true);
+    // A film is waited for: one who does not answer is left sooner, and asked again sooner.
+    with.set_int(lt::settings_pack::peer_connect_timeout, 5);
+    with.set_int(lt::settings_pack::min_reconnect_time, 5);
     with.set_int(lt::settings_pack::stop_tracker_timeout, 1);
     with.set_int(lt::settings_pack::alert_mask, 0);
     session = std::make_unique<lt::session>(std::move(params));
