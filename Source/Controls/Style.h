@@ -75,6 +75,8 @@ protected:
     // The played part, 0 to 1.
     double Played() const;
     bool FullScreen() const { return host_ != nullptr && host_->IsFullScreen(); }
+    // The window's own buttons, where the pointer rests as on a control; empty in full screen, where they come with their bar.
+    Glassier::Rect WindowButtons() const;
     double Top() const { return FullScreen() ? 0.0 : titleBar_; }
 
     std::shared_ptr<Media> media_;
