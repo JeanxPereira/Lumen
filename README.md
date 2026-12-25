@@ -18,7 +18,8 @@ cmake --build --preset windows-release
 ```
 
 `Lumen.exe <file>` is then in `%LOCALAPPDATA%\Glassier\Apps`, with the programs of Glassier; the build tree is
-`%LOCALAPPDATA%\LumenBuild`.
+`%LOCALAPPDATA%\LumenBuild`. `LumenCheck <file>`, which stays there, looks at the player: pictures of it with no window, a script of clicks,
+times (`Source/Check.cpp` lists what it takes).
 
 On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.
 
