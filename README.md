@@ -40,9 +40,9 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   `clearlogo.png`, `movie.nfo` or `tvshow.nfo`; `Episode-thumb.jpg` and `Episode.nfo`. Without them the pictures are the film's own.
 - Photon, the add-ons (`Source/Photon`): servers that answer Stremio's protocol; none of their code runs here. Settings has them in the
   person's order, each on or off, and adds one by its address, which is shown nowhere since it can hold a key. Cinemeta is there from the
-  start, off. What they offer is not in the library yet, nor played.
+  start, off. What they offer is not played yet.
   What they list follows the folders' shelves in the library, and their answers and pictures are kept in `%LOCALAPPDATA%\Glassier\Lumen\Answers`.
-  While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack; it is off at first.
+  While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and
