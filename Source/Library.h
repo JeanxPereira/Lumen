@@ -26,6 +26,8 @@ struct Seen {
 double ResumeAt(const Seen& film);
 // The part played, 0 to 1, of a film that would be taken up again; 0 otherwise.
 double PartPlayed(const Seen& film);
+// What is left of a film that would be taken up again ("1 h 12 min left"), else how long it is ("1 h 52 min"); empty when that is not known.
+std::string TimeText(const Seen& film);
 
 // A film put first, in place of what was known of the same path; the oldest past `most` go.
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most);

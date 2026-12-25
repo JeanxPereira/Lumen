@@ -1,0 +1,62 @@
+#pragma once
+
+// Pictures of many films, each at a place of it, decoded one after another on a thread: what the start screen shows.
+#include <Glassier/Types.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace Lumen {
+
+struct Still {
+    bool missing = false;                                 // the file is not there
+    std::shared_ptr<const Glassier::Image> picture;       // null for a sound alone, or a film that cannot be read
+    std::shared_ptr<const Glassier::Image> glow;          // the picture's light on a dark room around it, when it was asked for
+};
+
+struct StillRequest {
+    std::string key;
+    std::filesystem::path file;
+    double seconds = 0.0;
+    int width = 0, height = 0;
+    bool glow = false;
+};
+
+class Stills {
+public:
+    // `ready` is called on the decoding thread after each.
+    explicit Stills(std::function<void()> ready);
+    ~Stills();
+    Stills(const Stills&) = delete;
+    Stills& operator=(const Stills&) = delete;
+
+    // Asked for once a key; `first`: before those that wait.
+    void Ask(StillRequest request, bool first = false);
+    // None until it was looked for.
+    std::shared_ptr<const Still> Find(const std::string& key) const;
+    void Forget(const std::string& key);
+
+private:
+    void Run();
+
+    mutable std::mutex mutex_;
+    std::condition_variable wanted_;
+    std::deque<StillRequest> waiting_;
+    std::map<std::string, std::shared_ptr<const Still>> found_;   // null: asked for
+    std::atomic<bool> stop_{false};
+    std::function<void()> ready_;
+    std::thread thread_;
+};
+
+// A picture's light on a dark room: the picture small in the middle, spread until its shapes are gone.
+Glassier::Image GlowOf(const Glassier::Image& picture);
+
+} // namespace Lumen

@@ -1,0 +1,107 @@
+#include "Media/StillReader.h"
+
+#include "Media/FrameLight.h"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libswscale/swscale.h>
+}
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <string>
+
+namespace Lumen {
+
+std::unique_ptr<StillReader> StillReader::Open(const std::filesystem::path& file, const std::atomic<bool>& stop) {
+    std::unique_ptr<StillReader> reader(new StillReader(stop));
+    reader->frame_ = av_frame_alloc(), reader->packet_ = av_packet_alloc();
+    const std::u8string name = file.u8string();
+    if (avformat_open_input(&reader->format_, reinterpret_cast<const char*>(name.c_str()), nullptr, nullptr) < 0 || avformat_find_stream_info(reader->format_, nullptr) < 0) return nullptr;
+    const AVCodec* codec = nullptr;
+    reader->index_ = av_find_best_stream(reader->format_, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    if (reader->index_ < 0 || codec == nullptr) return nullptr;
+    reader->decoder_ = avcodec_alloc_context3(codec);
+    if (reader->decoder_ == nullptr || avcodec_parameters_to_context(reader->decoder_, reader->format_->streams[reader->index_]->codecpar) < 0) return nullptr;
+    reader->decoder_->thread_count = 1;
+    // Only the key pictures are decoded: the one the seek lands on is the one taken.
+    reader->decoder_->skip_frame = AVDISCARD_NONKEY;
+    if (avcodec_open2(reader->decoder_, codec, nullptr) < 0) return nullptr;
+    return reader;
+}
+
+StillReader::~StillReader() {
+    if (scaler_ != nullptr) sws_freeContext(scaler_);
+    av_packet_free(&packet_);
+    av_frame_free(&frame_);
+    if (decoder_ != nullptr) avcodec_free_context(&decoder_);
+    if (format_ != nullptr) avformat_close_input(&format_);
+}
+
+double StillReader::Duration() const { return format_->duration > 0 ? static_cast<double>(format_->duration) / AV_TIME_BASE : 0.0; }
+
+std::vector<double> StillReader::ChapterStarts() const {
+    const double start = format_->start_time != AV_NOPTS_VALUE ? static_cast<double>(format_->start_time) / AV_TIME_BASE : 0.0;
+    std::vector<double> starts;
+    for (unsigned i = 0; i < format_->nb_chapters; ++i) starts.push_back(static_cast<double>(format_->chapters[i]->start) * av_q2d(format_->chapters[i]->time_base) - start);
+    return starts;
+}
+
+// The stream is sought to the key picture and the first picture that comes out is taken: no more than one group of pictures is read.
+std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int width, int height) {
+    const double start = format_->start_time != AV_NOPTS_VALUE ? static_cast<double>(format_->start_time) / AV_TIME_BASE : 0.0;
+    const auto at = static_cast<std::int64_t>(std::llround((seconds + start) / av_q2d(format_->streams[index_]->time_base)));
+    if (av_seek_frame(format_, index_, at, AVSEEK_FLAG_BACKWARD) < 0) return nullptr;
+    avcodec_flush_buffers(decoder_);
+    bool got = false;
+    // No more than a few hundred packets: a stream that gives no picture by then is left without one.
+    for (int read = 0; read < 600 && !got && !stop_ && av_read_frame(format_, packet_) >= 0; ++read) {
+        if (packet_->stream_index == index_ && (packet_->flags & AV_PKT_FLAG_KEY) != 0 && avcodec_send_packet(decoder_, packet_) >= 0) {
+            // The decoder holds a picture back for the ones that would come before it: the end of the stream is told, and it gives it.
+            got = avcodec_receive_frame(decoder_, frame_) >= 0;
+            if (!got) avcodec_send_packet(decoder_, nullptr), got = avcodec_receive_frame(decoder_, frame_) >= 0;
+            if (!got) avcodec_flush_buffers(decoder_);
+        }
+        av_packet_unref(packet_);
+    }
+    if (!got || frame_->width <= 0 || frame_->height <= 0) return nullptr;
+    // Scaled to cover the frame (the sample's shape counted), the middle kept.
+    const PictureLight light = LightOf(frame_);
+    const ToneMap tone(light);
+    const double aspect = frame_->sample_aspect_ratio.num > 0 && frame_->sample_aspect_ratio.den > 0 ? av_q2d(frame_->sample_aspect_ratio) : 1.0;
+    const double shownWidth = frame_->width * aspect;
+    const double k = std::max(width / shownWidth, static_cast<double>(height) / frame_->height);
+    const int scaledWidth = std::max(static_cast<int>(std::ceil(shownWidth * k)), width), scaledHeight = std::max(static_cast<int>(std::ceil(frame_->height * k)), height);
+    scaler_ = sws_getCachedContext(scaler_, frame_->width, frame_->height, static_cast<AVPixelFormat>(frame_->format), scaledWidth, scaledHeight, AV_PIX_FMT_RGBA64,
+                                  SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (scaler_ == nullptr) {
+        av_frame_unref(frame_);
+        return nullptr;
+    }
+    // The film's matrix (a high definition picture's is BT.709's) and its range, to full range RGB.
+    const int matrix = frame_->colorspace != AVCOL_SPC_UNSPECIFIED ? frame_->colorspace : frame_->height >= 720 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+    sws_setColorspaceDetails(scaler_, sws_getCoefficients(matrix), frame_->color_range == AVCOL_RANGE_JPEG ? 1 : 0, sws_getCoefficients(AVCOL_SPC_BT709), 1, 0, 1 << 16,
+                             1 << 16);
+    std::vector<std::uint16_t> words(static_cast<std::size_t>(scaledWidth) * scaledHeight * 4);
+    std::uint8_t* planes[4] = {reinterpret_cast<std::uint8_t*>(words.data()), nullptr, nullptr, nullptr};
+    int strides[4] = {scaledWidth * 8, 0, 0, 0};
+    sws_scale(scaler_, frame_->data, frame_->linesize, 0, frame_->height, planes, strides);
+    av_frame_unref(frame_);
+    auto picture = std::make_shared<Glassier::Image>(Glassier::Image::Make(width, height));
+    const int left = (scaledWidth - width) / 2, top = (scaledHeight - height) / 2;
+    for (int y = 0; y < height; ++y) {
+        const std::uint16_t* from = words.data() + (static_cast<std::size_t>(y + top) * scaledWidth + left) * 4;
+        float* to = picture->rgba.data() + static_cast<std::size_t>(y) * width * 4;
+        for (int x = 0; x < width; ++x, from += 4, to += 4) {
+            std::array<float, 3> rgb = {from[0] / 65535.0f, from[1] / 65535.0f, from[2] / 65535.0f};
+            if (light.High()) rgb = tone.Apply(rgb);
+            to[0] = rgb[0], to[1] = rgb[1], to[2] = rgb[2], to[3] = 1.0f;
+        }
+    }
+    return picture;
+}
+
+} // namespace Lumen

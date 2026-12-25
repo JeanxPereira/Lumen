@@ -9,6 +9,7 @@
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
 //   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
 //   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
+//   --start stage|shelf|light: no film, the start screen (it writes that choice); --leave puts the film away for it.
 //   --drag <file> holds a file over the window, --drop <file> lets it go there.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
@@ -61,9 +62,9 @@ void PrintState(const Lumen::Media& film) {
 
 void PreparePlayer(const App::Arguments& arguments, Lumen::Player& player) {
     if (arguments.Has("--dark") || arguments.Has("--light")) {
-        App::StageChoices run = player.Stage().Choices();
+        App::StageChoices run = player.Theme().Choices();
         run.appearance = arguments.Has("--dark") ? App::AppearanceChoice::Dark : App::AppearanceChoice::Light;
-        player.Stage().Set(run);
+        player.Theme().Set(run);
     }
     // Past 1 it is the increased case (the one Reduce Transparency shares).
     if (const auto tint = arguments.Value("--glass")) {
@@ -115,7 +116,7 @@ int RunInWindow(const App::Arguments& arguments, Lumen::Player& player, std::str
     }
     const double began = Seconds();
     const int code = player.Run(std::move(options), std::move(content), error);
-    if (arguments.Has("--timing")) {
+    if (arguments.Has("--timing") && player.HasFilm()) {
         std::fprintf(stderr, "Lumen: the film was at %.2f s after %.2f s, at a speed of %g\n", player.Film().Position(), Seconds() - began, player.Film().Rate());
         Timing::PrintTable(stderr);
     }
@@ -128,13 +129,16 @@ int main(int argc, char** argv) {
     const App::Arguments arguments(argc, argv);
     const auto film = Lumen::FileArgument(argc, argv);
     const std::filesystem::path assets = Lumen::FindAssets();
-    if (!film || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
+    const auto start = arguments.Value("--start");
+    if ((!film && !start) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
+    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
+    if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
-    PrepareFilm(arguments, player->Film());
-    PreparePlayer(arguments, *player);
+    if (player->HasFilm()) PrepareFilm(arguments, player->Film()), PreparePlayer(arguments, *player);
+    else if (arguments.Has("--context")) player->OpenMenu({420.0, 180.0}, false);
+    if (arguments.Has("--leave")) player->Leave();
     if (const auto next = arguments.Value("--then")) player->Change(*next);
     App::WindowContent content = player->Content();
     if (const auto file = arguments.Value("--drag")) content.drop(Platform::DropPhase::Enter, {}, {*file}, {});
@@ -142,7 +146,7 @@ int main(int argc, char** argv) {
     std::fflush(stderr);
     const int code = arguments.Value("--dump") ? App::DumpContent(arguments, assets, std::move(content), player->Body(), "LumenCheck") : RunInWindow(arguments, *player, &error);
     if (arguments.Value("--dump")) player->Remember();
-    if (arguments.Has("--state")) PrintState(player->Film());
+    if (arguments.Has("--state") && player->HasFilm()) PrintState(player->Film());
     if (code != 0) std::fprintf(stderr, "LumenCheck: %s\n", error.c_str());
     return code;
 }
