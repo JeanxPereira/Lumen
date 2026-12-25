@@ -3,6 +3,7 @@
 #include "Controls/Look.h"
 #include "Controls/Ramp.h"
 #include "Media/Card.h"
+#include "Media/Kinds.h"
 #include "Pace.h"
 
 #include <Glassier/Asset/Locations.h>
@@ -26,14 +27,6 @@ using namespace Glassier;
 namespace {
 
 // What the dialog offers and a drop is taken for: the containers people keep films and sounds in, of those FFmpeg reads.
-constexpr std::string_view kExtensions[] = {"mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "wmv", "flv", "ogv", "3gp", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"};
-
-bool Playable(const std::filesystem::path& file) {
-    std::string extension = file.extension().string();
-    std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-    return extension.size() > 1 && std::ranges::find(kExtensions, std::string_view(extension).substr(1)) != std::end(kExtensions);
-}
-
 // The settings window's Player pane: the controls' style, AVKit's or the TV app's, and what is shown without a film. The player's
 // window's thread reads them.
 struct PlayerPane {
@@ -78,7 +71,7 @@ std::filesystem::path FindAssets() {
 
 std::optional<std::filesystem::path> ChooseFilm() {
     std::string error;
-    const std::optional<std::filesystem::path> film = Platform::ChooseFile("Films", {std::begin(kExtensions), std::end(kExtensions)}, &error);
+    const std::optional<std::filesystem::path> film = Platform::ChooseFile("Films", PlayableExtensions(), &error);
     if (!film && !error.empty()) App::ReportFailure("Lumen", error);
     return film;
 }
@@ -328,7 +321,7 @@ void Player::Scroll(const Platform::ScrollEvent& event) {
 }
 
 bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& files) {
-    const auto film = std::ranges::find_if(files, [](const std::string& file) { return Playable(PathOf(file)); });
+    const auto film = std::ranges::find_if(files, [](const std::string& file) { return KindOf(PathOf(file)) != MediaKind::None; });
     const bool taken = film != files.end();
     dropping_ = taken && (phase == Platform::DropPhase::Enter || phase == Platform::DropPhase::Over);
     if (taken && phase == Platform::DropPhase::Drop) Change(PathOf(*film));

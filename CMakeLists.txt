@@ -25,6 +25,8 @@ add_library(LumenPlayer STATIC
     Source/Captions.cpp
     Source/Library.cpp
     Source/Player.cpp
+    Source/Catalogue/Catalogue.cpp
+    Source/Catalogue/FileName.cpp
     Source/Showing.cpp
     Source/Start/StartLayout.cpp
     Source/Start/StartScreen.cpp
@@ -35,6 +37,7 @@ add_library(LumenPlayer STATIC
     Source/Controls/Targets.cpp
     Source/Controls/TvControls.cpp
     Source/Media/ChapterPictures.cpp
+    Source/Media/Kinds.cpp
     Source/Media/StillReader.cpp
     Source/Media/Stills.cpp
     Source/Media/Media.cpp
@@ -72,7 +75,7 @@ ffmpeg_copy_runtime(LumenCheck)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Library.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
+add_executable(LumenTests Tests/TestCatalogue.cpp Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)

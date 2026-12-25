@@ -1,0 +1,76 @@
+// The catalogue from the names of files (Catalogue/).
+#include "Catalogue/Catalogue.h"
+#include "Catalogue/FileName.h"
+
+#include <doctest/doctest.h>
+
+using namespace Lumen;
+
+namespace {
+
+Naming Read(const char* path) { return ReadName(path, 2027); }
+Naming Film(const char* title, int year = 0) { return {title, year, std::nullopt, 0, 0, {}}; }
+Naming Episode(const char* show, int season, int episode, const char* title = "", int year = 0) { return {show, year, season, episode, episode, title}; }
+
+} // namespace
+
+TEST_CASE("file names: films") {
+    CHECK(Read("Blade.Runner.2049.2017.1080p.BluRay.x264-GRP.mkv") == Film("Blade Runner 2049", 2017));
+    CHECK(Read("Blade Runner 2049.mkv") == Film("Blade Runner 2049"));
+    CHECK(Read("Blade Runner 2049 (2017) [1080p].mkv") == Film("Blade Runner 2049", 2017));
+    CHECK(Read("2012 (2009).mkv") == Film("2012", 2009));
+    CHECK(Read("2001 A Space Odyssey.mkv") == Film("2001 A Space Odyssey"));
+    CHECK(Read("1917.mkv") == Film("1917"));
+    CHECK(Read("Cidade_de_Deus_2002_720p.mp4") == Film("Cidade de Deus", 2002));
+    CHECK(Read("O Auto da Compadecida (2000)/filme.mkv") == Film("O Auto da Compadecida", 2000));
+    CHECK(Read("Se7en.1080p.mkv") == Film("Se7en"));
+    CHECK(Read("Dr. Strangelove (1964).mkv") == Film("Dr. Strangelove", 1964));
+    CHECK(Read("Charlotte's Web.mkv") == Film("Charlotte's Web"));
+    CHECK(Read("1080p.mkv") == Film("1080p"));
+    CHECK(Read("Filmes/A\xC3\xA7\xC3\xA3o.mkv") == Film("A\xC3\xA7\xC3\xA3o"));
+    CHECK(Read("[x].mkv") == Film("[x]"));
+    CHECK(Read("") == Naming{});
+}
+
+TEST_CASE("file names: episodes") {
+    CHECK(Read("Severance.S02E03.Who.Is.Alive.2160p.WEB-DL.mkv") == Episode("Severance", 2, 3, "Who Is Alive"));
+    CHECK(Read("The Office (2005) - s01e02 - Diversity Day.mkv") == Episode("The Office", 1, 2, "Diversity Day", 2005));
+    CHECK(Read("Show 1x04.avi") == Episode("Show", 1, 4));
+    CHECK(Read("Show S01 E05.mkv") == Episode("Show", 1, 5));
+    CHECK(Read("Dark/Season 2/03 - Ghosts.mkv") == Episode("Dark", 2, 3, "Ghosts"));
+    CHECK(Read("Dark (2017)/Temporada 1/Dark - Epis\xC3\xB3" "dio 4.mkv") == Episode("Dark", 1, 4, "", 2017));
+    CHECK(Read("Dark/1\xC2\xAA Temporada/E07.mkv") == Episode("Dark", 1, 7));
+    CHECK(Read("Dark S03 1080p/Dark.S03E01.mkv") == Episode("Dark", 3, 1));
+    CHECK(Read("Dark/Specials/01 Making Of.mkv") == Episode("Dark", 0, 1, "Making Of"));
+    CHECK(Read("[Group] Frieren - 05 [1080p].mkv") == Episode("Frieren", 1, 5));
+    CHECK(Read("Dark Season 1 Episode 9.mkv") == Episode("Dark", 1, 9));
+    Naming two = Episode("Show", 1, 1);
+    two.lastEpisode = 2;
+    CHECK(Read("Show.S01E01E02.mkv") == two);
+    CHECK(Read("Show.S01E01-E02.mkv") == two);
+    CHECK(Read("Show.S01E01-02.mkv") == two);
+}
+
+TEST_CASE("file names: what looks like an episode and is not") {
+    CHECK(Read("Ocean's 11.mkv") == Film("Ocean's 11"));
+    CHECK(Read("Apollo - 13.mkv") == Film("Apollo - 13"));
+    CHECK(Read("Movie 1920x1080.mkv") == Film("Movie 1920x1080"));
+    CHECK(Read("E.T.mkv") == Film("E T"));
+    CHECK(Read("Season of the Witch.mkv") == Film("Season of the Witch"));
+}
+
+TEST_CASE("catalogue: one show of its files, one title of two years") {
+    const std::filesystem::path root = "films";
+    const std::vector<Title> titles = Gather(root, {root / "Dark/Specials/01.mkv", root / "Dark/Season 2/01.mkv", root / "Dark/Season 1/02.mkv", root / "dark.S01E01.mkv",
+                                                    root / "Dune (1984).mkv", root / "Dune (2021).mkv", root / "Dune.2021.2160p.mkv", root / "Alien.mkv"}, 2027);
+    REQUIRE(titles.size() == 4);
+    CHECK(titles[0].name == "Alien");
+    CHECK(titles[1].kind == Title::Kind::Show);
+    CHECK(titles[1].id == "show:dark");
+    REQUIRE(titles[1].videos.size() == 4);
+    CHECK(titles[1].videos[0].episode == 1);
+    CHECK(titles[1].videos[1].episode == 2);
+    CHECK(Seasons(titles[1]) == std::vector<int>{1, 2, 0});
+    CHECK(titles[2].id == "film:dune:1984");
+    CHECK(titles[3].videos.size() == 2);
+}

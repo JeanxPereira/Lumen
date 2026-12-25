@@ -1,0 +1,41 @@
+#pragma once
+
+// The films and the shows there are. A source gives them as a Stremio add-on does (a catalogue of titles, each with its videos, each
+// with where it plays from), so that one can be a source here too.
+
+#include <filesystem>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace Lumen {
+
+struct Video {
+    std::string path;            // UTF-8, absolute
+    std::optional<int> season;   // none: a film
+    int episode = 0, lastEpisode = 0;
+    std::string title;           // the episode's, when it is known
+    bool operator==(const Video&) const = default;
+};
+
+struct Title {
+    enum class Kind { Film, Show };
+    Kind kind = Kind::Film;
+    std::string id;     // the same from one reading to the next
+    std::string name;
+    int year = 0;       // 0: not known
+    std::vector<Video> videos;   // a show's in order; a film's files, more than one when it is there twice
+    bool operator==(const Title&) const = default;
+};
+
+// A show's seasons, in order, the specials (0) last.
+std::vector<int> Seasons(const Title& show);
+
+// The titles of files under `root`, by name.
+std::vector<Title> Gather(const std::filesystem::path& root, const std::vector<std::filesystem::path>& files, int latestYear);
+
+// The film files under a folder; samples and trailers are not films. What cannot be read is passed over.
+std::vector<std::filesystem::path> FindFilms(const std::filesystem::path& root, std::stop_token stop);
+
+} // namespace Lumen
