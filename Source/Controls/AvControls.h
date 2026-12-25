@@ -28,8 +28,6 @@ public:
     bool Moving() const override;
     std::optional<double> Wake() const override;
     void Hold() override;
-    // Lumen's own: AVKit turns the adaptation of its glasses off; with it the regular ones follow the film behind them.
-    void SetAdaptive(bool adaptive) { adaptive_ = adaptive; }
 
 private:
     // The first seven in the order of the model's `pressed`. A glass is one where the pointer over it holds the controls up.
@@ -45,7 +43,6 @@ private:
     void Place();
     std::array<Glassier::Rect, 3> Circles() const { return {layout_.skipBack, layout_.play, layout_.skipForward}; }
     Glassier::Components::PlayerControlsModel Model(double now) const;
-    void DrawGlasses(const Stage& stage, const Glassier::Components::PlayerControlsScene& scene);
 
     Glassier::Components::PlayerControlsVisibility visibility_;
     Glassier::Components::PlayerControlsLayout layout_;
@@ -57,8 +54,6 @@ private:
     Glassier::Components::GlassInteraction glass_[3];
     std::unique_ptr<Glassier::Components::ControlLayers> symbols_;
     std::vector<std::unique_ptr<Glassier::Material::Glow::GlowTreeLayers>> glows_;
-    bool adaptive_ = false;
-    std::vector<float> seen_;   // the luminances the adapted glasses last told
 };
 
 } // namespace Lumen
