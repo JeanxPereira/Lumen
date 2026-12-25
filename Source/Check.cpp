@@ -1,6 +1,8 @@
 // The player looked at without being the user's: LumenCheck <film>.
 //   --dump <png>: its content drawn with no window (GlassierApp/Dump.h: --do, --scale, --settle, --timing). Menus are over the controls there and the
 //       chapters' popover, a window, does not open.
+//       --framed gives it the window it would be in: its traffic lights, corners, rim and shadow, on nothing, as macOS pictures a window alone. --lights dark
+//       gives it the traffic lights of the dark appearance, which over a film are the light ones.
 //   Else in its window, which leaves the focus where it is. --capture <png> writes its picture after a hundred frames (--after <n>), with <png>.popup.png
 //       of a menu or popover in a window of its own and <png>.settings.png of the settings window; --popups gives every menu its window;
 //       --timing prints the frames' times and the film's at the end.
@@ -22,6 +24,12 @@
 #include <Glassier/Runtime/Timing.h>
 #include <GlassierApp/App.h>
 #include <GlassierApp/Dump.h>
+#include <GlassierApp/TrafficLightsDriver.h>
+#include <GlassierApp/WindowFrame.h>
+
+#include <Glassier/Material/ContinuousCorner.h>
+#include <Glassier/Window/Frame.h>
+#include <Glassier/Window/WindowLayers.h>
 
 #include <algorithm>
 #include <chrono>
@@ -93,6 +101,79 @@ void Save(Platform::WindowRenderer& renderer, const std::filesystem::path& png) 
     if (!renderer.ReadBack(drawn, &failure) || !SavePng(drawn, png.wstring())) std::fprintf(stderr, "LumenCheck: %s was not written: %s\n", png.string().c_str(), failure.c_str());
 }
 
+// The content under the window's own layers, for a picture without a window.
+App::WindowContent Framed(App::WindowContent content, const std::filesystem::path& assets, Appearance lights) {
+    struct Frame {
+        explicit Frame(const std::filesystem::path& resources) : assets(resources.wstring()) {}
+        App::FrameAssets assets;
+        App::TrafficLightsDriver lights{{}, {}};
+        Render::Layer body;
+        std::unique_ptr<Window::WindowLayers> layers;
+    };
+    const auto frame = std::make_shared<Frame>(assets);
+    frame->lights.OnActivation(true);
+    content.layers = [frame, lights, draw = content.layers, titleBar = content.titleBar](Platform::WindowRenderer& renderer, Render::Layer&, Size body, double scale, Appearance appearance, std::string* why) {
+        if (!frame->layers) {
+            frame->layers = std::make_unique<Window::WindowLayers>(renderer.Context());
+            frame->layers->Content().AddSublayer(&frame->body);
+        }
+        frame->lights.Frame(Seconds());
+        Window::WindowLayerState state;
+        state.sizePt = body, state.scale = scale, state.dark = appearance == Appearance::Dark, state.fullSizeContent = true;
+        state.lightAssets = frame->assets.LightAssets(lights, scale, why);
+        if (state.lightAssets == nullptr) return false;
+        const auto paint = App::MapToPaint(frame->lights);
+        state.lights = std::pair{paint.window, paint.buttons};
+        frame->layers->Update(renderer.Layers(), state);
+        Components::SetLayerFrame(frame->body, {0.0, 0.0, body.width, body.height});
+        if (!draw(renderer, frame->body, body, scale, appearance, why)) return false;
+        frame->layers->SetReveal(titleBar ? titleBar() : 1.0);
+        return true;
+    };
+    content.released = [frame, released = content.released] {
+        if (released) released();
+        frame->layers.reset();
+    };
+    return content;
+}
+
+// The picture at `png` cut to the window's corners, with its rim, over its shadow.
+bool FramePicture(const std::filesystem::path& png, double scale, Appearance appearance, std::string* error) {
+    Window::FrameLayers layers;
+    layers.body = LoadPng(png.wstring(), error);
+    Image& body = layers.body;
+    if (body.width == 0) return false;
+    const Platform::ShadowImage shadow = App::PaintShadow({.bodyWidthPx = body.width, .bodyHeightPx = body.height, .scale = scale, .active = true, .timeSeconds = 0.0}, appearance);
+    if (shadow.shadow.width == 0) return *error = "the window's shadow was not painted", false;
+    layers.shadow = shadow.shadow, layers.marginPx = shadow.marginPx;
+    const std::vector<float> mask = Material::BodyMask(body.width, body.height, scale);
+    const Image rim = shadow.borderWidthPt > 0.0 ? Material::CornerBorderImage(scale, shadow.borderWidthPt) : Image{};
+    // The rim's corners are the image's, its edges the image's middle row and column.
+    const auto from = [&](int at, int length) { return at < rim.width / 2 ? at : at >= length - rim.width / 2 ? rim.width - (length - at) : rim.width / 2; };
+    for (int y = 0; y < body.height; ++y)
+        for (int x = 0; x < body.width; ++x) {
+            float* const pixel = &body.rgba[4 * (static_cast<std::size_t>(y) * static_cast<std::size_t>(body.width) + static_cast<std::size_t>(x))];
+            if (rim.width > 0) {
+                const std::size_t at = static_cast<std::size_t>(from(y, body.height)) * static_cast<std::size_t>(rim.width) + static_cast<std::size_t>(from(x, body.width));
+                const float cover = rim.rgba[4 * at + 3] * static_cast<float>(shadow.borderAlpha), white = shadow.borderWhite ? cover : 0.0f;
+                for (int c = 0; c < 3; ++c) pixel[c] = pixel[c] * (1.0f - cover) + white;
+                pixel[3] = pixel[3] * (1.0f - cover) + cover;
+            }
+            const float inside = mask[static_cast<std::size_t>(y) * static_cast<std::size_t>(body.width) + static_cast<std::size_t>(x)];
+            for (int c = 0; c < 4; ++c) pixel[c] *= inside;
+        }
+    return SavePng(Window::Flatten(layers), png.wstring()) || (*error = png.string() + " was not written", false);
+}
+
+int Dump(const App::Arguments& arguments, Lumen::Player& player, const std::filesystem::path& assets, App::WindowContent content, std::string* error) {
+    const bool framed = arguments.Has("--framed");
+    if (framed) player.SetTitleBar({}), content = Framed(std::move(content), assets, arguments.Value("--lights").value_or("") == "dark" ? Appearance::Dark : Appearance::Light);
+    const int code = App::DumpContent(arguments, assets, std::move(content), player.Body(), "LumenCheck");
+    if (code != 0 || !framed) return code;
+    const auto scale = arguments.Value("--scale");
+    return FramePicture(*arguments.Value("--dump"), scale ? Number(*scale) : 1.0, arguments.Theme(), error) ? 0 : 1;
+}
+
 int RunInWindow(const App::Arguments& arguments, Lumen::Player& player, std::string* error) {
     App::WindowOptions options;
     options.activates = false;
@@ -149,7 +230,7 @@ int main(int argc, char** argv) {
     if (const auto file = arguments.Value("--drag")) content.drop(Platform::DropPhase::Enter, {}, {*file}, {});
     if (const auto file = arguments.Value("--drop")) std::fprintf(stderr, "drop: %s\n", content.drop(Platform::DropPhase::Drop, {}, {*file}, {}) ? "taken" : "refused");
     std::fflush(stderr);
-    const int code = arguments.Value("--dump") ? App::DumpContent(arguments, assets, std::move(content), player->Body(), "LumenCheck") : RunInWindow(arguments, *player, &error);
+    const int code = arguments.Value("--dump") ? Dump(arguments, *player, assets, std::move(content), &error) : RunInWindow(arguments, *player, &error);
     if (arguments.Value("--dump")) player->Remember();
     if (arguments.Has("--state") && player->HasFilm()) PrintState(player->Film());
     if (code != 0) std::fprintf(stderr, "LumenCheck: %s\n", error.c_str());

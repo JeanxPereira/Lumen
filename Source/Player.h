@@ -51,6 +51,8 @@ public:
     Glassier::Size Body() const;
     // What a window of it shows and takes. It lives as long as the player.
     Glassier::App::WindowContent Content();
+    // The content is under a title bar with this toolbar, whose lights it leaves room for: Run's window has one.
+    void SetTitleBar(const Glassier::Window::TitlebarToolbar& toolbar);
     // The player's window until it is closed; the options' body, stage and host are the player's to fill. 0, or 1 with *error.
     int Run(Glassier::App::WindowOptions options, Glassier::App::WindowContent content, std::string* error);
 

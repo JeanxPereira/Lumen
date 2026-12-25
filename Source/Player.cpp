@@ -692,16 +692,20 @@ void Player::Pace(const std::atomic<bool>& stop) {
     }
 }
 
+void Player::SetTitleBar(const Window::TitlebarToolbar& toolbar) {
+    titleBar_ = Window::TitleBarHeightOf(toolbar);
+    start_.SetTitleBar(titleBar_), catalogue_.SetTitleBar(titleBar_);
+    if (showing_)
+        for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
+}
+
 int Player::Run(App::WindowOptions options, App::WindowContent content, std::string* error) {
     options.program = "Lumen";
     options.body = Body();
     options.pictureContent = true;
     options.stage = stage_, options.backdrop = false;
     options.hosted = [this](Platform::WindowHost* host) { SetHost(host); };
-    titleBar_ = Window::TitleBarHeightOf(options.toolbar);
-    start_.SetTitleBar(titleBar_), catalogue_.SetTitleBar(titleBar_);
-    if (showing_)
-        for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
+    SetTitleBar(options.toolbar);
     std::atomic<bool> stop{false};
     std::thread pacer([&] { Pace(stop); });
     const int code = App::RunWindow(assets_, options, std::move(content), error);
