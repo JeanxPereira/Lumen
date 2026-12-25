@@ -101,7 +101,7 @@ struct WhiteButton {
     Element body() const {
         C::ControlOverlay text;
         text.text = title, text.pointSize = 13.0, text.medium = true, text.color = kBlack;
-        return HStack({.spacing = 6.0}, C::SymbolImage(symbol, 13.0, Symbol::MediumMediumScalars, kBlack), C::TextLine(std::move(text)))
+        return HStack({.spacing = 6.0}, C::SymbolImage(symbol, 13.0, Symbol::MediumMediumScalars, kBlack), C::TextLine(std::move(text)).FixedSize(true, false))
             .Padding(Runtime::EdgeInsets{0.0, 16.0, 0.0, 16.0})
             .Frame(std::nullopt, 36.0)
             .Background(C::Shape(C::ShapeKind::Capsule, White(*pressed ? 0.75 : 1.0)))
