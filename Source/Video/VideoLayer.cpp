@@ -74,7 +74,6 @@ bool VideoLayer::Show(Platform::WindowRenderer& renderer, const std::shared_ptr<
     Render::Texture* texture = contents_->Compute(kernel_, frame->planes, std::as_bytes(std::span{&arguments, 1}), frame->width, frame->height,
                                                   (arguments.width + 7) / 8, (arguments.height + 7) / 8, error);
     if (texture == nullptr) return false;
-    layer_.SetContentsOpaque(true);
     layer_.SetContents(texture, frame->width, frame->height);
     shown_ = frame;
     return true;
@@ -86,12 +85,17 @@ bool VideoLayer::TakeToned(Render::Context& context, Render::Texture* texture, P
     return context.UpdateTextureFrom(texture, from, LumenKernels().card, std::as_bytes(std::span{&arguments, 1}), (arguments.width + 7) / 8, (arguments.height + 7) / 8, error);
 }
 
-Size VideoLayer::Fit(Size body, Size display) {
+void VideoLayer::Place(const Rect& frame, double radius) {
+    Components::SetLayerFrame(layer_, frame);
+    layer_.SetCornerRadius(radius), layer_.SetCornerCurve(1), layer_.SetMasksToBounds(radius > 0.0);
+    layer_.SetContentsOpaque(radius <= 0.0);   // what is outside the corners shows
+}
+
+Rect VideoLayer::Fit(Size body, Size display) {
     if (display.width <= 0.0 || display.height <= 0.0) return {};
     const double k = std::min(body.width / display.width, body.height / display.height);
     const Size size{display.width * k, display.height * k};
-    Components::SetLayerFrame(layer_, {(body.width - size.width) * 0.5, (body.height - size.height) * 0.5, size.width, size.height});
-    return size;
+    return {(body.width - size.width) * 0.5, (body.height - size.height) * 0.5, size.width, size.height};
 }
 
 void VideoLayer::Release() {

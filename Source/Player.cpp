@@ -184,7 +184,11 @@ std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, Place film) 
     }
     if (remote && made->place.film) made->AskSubtitles(addOns_->Active(), remembers_ ? SubtitlesFor(*made->place.film, library_.Films()) : std::nullopt);
     made->next = std::make_unique<UpNext>(*made->media, made->place, addOns_->Active(), assets_,
-                                          UpNext::Actions{[this](const Following& next) { next.wanted ? Change(*next.wanted) : Change(next.file, true); }, [this] { GiveUp(); }, [this] { Redraw(); }});
+                                          UpNext::Actions{[this](const Following& next, bool byItself) {
+                                                              if (byItself) ++run_.episodes;
+                                                              next.wanted ? Change(*next.wanted) : Change(next.file, true);
+                                                          },
+                                                          [this] { return GoesOn(run_, Now()); }, [this] { GiveUp(); }, [this] { Redraw(); }});
     made->skip = std::make_unique<SkipButton>(*made->media, made->place, assets_, [this] { Redraw(); });
     for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
     return made;
@@ -296,6 +300,7 @@ void Player::TakeNext(Render::Layer& parent) {
         std::swap(showing_, next);
     }
     next.reset(), phases_ = {};
+    if (!goesOn) run_ = {0, Now()};
     if (showing_) Remember();   // it is the last film played from now on
     else ShowFilms();
     if (host_ != nullptr && !goesOn && !host_->IsFullScreen() && !host_->IsZoomed()) host_->ResizeBody(Body());
@@ -383,8 +388,10 @@ App::WindowContent Player::Content() {
         Redraw();
     };
     content.overText = [this](Point point) { return !showing_ && browsing_ && catalogue_.OverText(point); };
-    content.moving = [this] { return (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving())); };
-    content.wake = [this] { return showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
+    // On the next episode's page nothing else of the film's shows.
+    const auto paged = [this] { return showing_ && showing_->next->Page().Shown(); };
+    content.moving = [this, paged] { return paged() ? showing_->next->Moving() || menus_->Moving() : (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving())); };
+    content.wake = [this, paged] { return paged() ? showing_->next->Wake() : showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
     content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
     content.released = [this] { Release(); };
@@ -434,22 +441,33 @@ bool Player::DrawFilm(const Stage& stage, std::vector<Render::Layer*>& order, st
     // The decoding starts with the window, on its device when the card can decode there.
     media.Begin(CardDeviceOf(renderer));
     const Size picture{static_cast<double>(media.DisplayWidth()), static_cast<double>(media.DisplayHeight())};
-    const Size shown = video.Fit(body, picture.width > 0.0 && picture.height > 0.0 ? picture : body);
-    if (!video.Show(renderer, media.Frame(), {shown.width * scale, shown.height * scale}, error)) return false;
-    Style& controls = Controls();
-    std::vector<Render::Layer*> over;
-    if (!controls.Update(stage, over, error)) return false;
-    Render::Layer* const subtitles = showing_->captions.Update(renderer, body, scale, controls.CaptionInset(), error);
-    if (subtitles == nullptr) return false;
-    order.insert(order.end(), {&black_, &video.Root(), subtitles});
-    order.insert(order.end(), over.begin(), over.end());
     std::optional<std::string> refusal;
     {
         const std::lock_guard<std::mutex> lock(inbox_->mutex);
         refusal = std::exchange(inbox_->refusal, std::nullopt);
     }
-    if (refusal) showing_->next->Refused(std::move(*refusal));
-    if (!showing_->skip->Update(stage, controls.Shown(), controls.CardInset(), order, error) || !showing_->next->Update(stage, controls.CardInset(), order, error)) return false;
+    UpNext& next = *showing_->next;
+    if (refusal) next.Refused(std::move(*refusal));
+    order.push_back(&black_);
+    if (!next.UpdatePage(stage, *tvStyle_, order, error)) return false;
+    const Rect full = VideoLayer::Fit(body, picture.width > 0.0 && picture.height > 0.0 ? picture : body);
+    film_ = next.Page().Film(full, body, now);
+    // On its way to the corner it keeps the picture it has.
+    const Rect& made = next.Page().Settled(now) ? film_ : full;
+    if (!video.Show(renderer, media.Frame(), {made.width * scale, made.height * scale}, error)) return false;
+    video.Place(film_, next.Page().Radius(now));
+    if (next.Page().Shown()) {
+        if (!media.Ended()) order.push_back(&video.Root());
+        return true;
+    }
+    Style& controls = Controls();
+    std::vector<Render::Layer*> over;
+    if (!controls.Update(stage, over, error)) return false;
+    Render::Layer* const subtitles = showing_->captions.Update(renderer, body, scale, controls.CaptionInset(), error);
+    if (subtitles == nullptr) return false;
+    order.insert(order.end(), {&video.Root(), subtitles});
+    order.insert(order.end(), over.begin(), over.end());
+    if (!showing_->skip->Update(stage, controls.Shown(), controls.CardInset(), order, error) || !next.Update(stage, controls.CardInset(), order, error)) return false;
     return note_.Update(stage, media, order, error);
 }
 
@@ -480,6 +498,7 @@ void Player::Release() {
 bool Player::Pointer(const Platform::PointerEvent& event) {
     using Type = Platform::PointerEvent::Type;
     const Runtime::PointerPhase phase = phases_.Of(event);
+    if (event.type == Type::Down) run_ = {0, Now()};
     // An open menu takes every event.
     if (menus_->Pointer(phase, event.position)) return true;
     if (event.button != 0 && (event.type == Type::Down || event.type == Type::Up)) {
@@ -488,7 +507,7 @@ bool Player::Pointer(const Platform::PointerEvent& event) {
         return true;
     }
     if (showing_) {
-        if (!showing_->next->Pointer(phase, event.position) && !showing_->skip->Pointer(phase, event.position)) Controls().Pointer(phase, event.position);
+        if (!showing_->next->Pointer(phase, event.position, film_) && !showing_->skip->Pointer(phase, event.position)) Controls().Pointer(phase, event.position);
     }
     else if (browsing_) catalogue_.Pointer(phase, event);
     else start_.Pointer(phase, event);
@@ -511,6 +530,7 @@ bool Player::Drop(Platform::DropPhase phase, const std::vector<std::string>& fil
 }
 
 bool Player::Key(Runtime::Key key, Runtime::KeyPhase phase, Runtime::KeyModifiers modifiers) {
+    run_ = {0, Now()};
     if (menus_->Key(key, phase)) return true;
     const bool down = phase == Runtime::KeyPhase::Down;
     // Tab changes a film's controls; Control and the comma open the settings.

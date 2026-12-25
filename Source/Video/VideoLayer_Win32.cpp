@@ -159,7 +159,6 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
     if (FAILED(hr)) return Fail(error, "ID3D11VideoContext::VideoProcessorBlt", hr);
     if (!card.surface->CopyFrom(card.converted.Get(), 0, 0, error)) return false;
     if (!(card.high ? TakeToned(*card.owner, card.texture, *card.surface, frame, error) : card.owner->UpdateTextureFrom(card.texture, *card.surface, 1.0, error))) return false;
-    layer_.SetContentsOpaque(true);
     layer_.SetContents(card.texture, width, height);
     card.last = &frame;
     return true;

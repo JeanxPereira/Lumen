@@ -48,7 +48,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   sharpness, its size and what the add-on says of it, and the one last played before the others; the one chosen is the only one tried.
   Such a film is taken up where it was left too, from the start screens, Continue Watching and its page: it is kept by its ids and not by its
   address, the add-ons are asked again, and the same file is chosen when it is still there (its tracks come back then), else one of the same
-  group. A show goes on with the next episode that is out, in the version of the last one.
+  group. A show goes on with the next episode that is out, in the version of the last one;
+  left alone for two hours, it stops once more than three have begun by themselves.
   The subtitles they have for the film join its own in the subtitles menu, by language, those of the system's languages before the others, and in
   a language the one made for a release like the one playing is first. One is fetched when it is chosen; it is shown again the next time, and the
   next episode shows one in its language. The add-ons are sent what the stream says of its file (its name, size and hash), by which they find the
@@ -60,6 +61,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
 - After an episode comes the next: a card over the credits offers it (from the chapter that names them, else for the last half minute), Return
   plays it, Escape puts it away, and it begins by itself when the film ends, unless the settings say not to. It is the next file of the show
   in its folder or its next season's, or what an add-on tells follows; it keeps the speed and the window.
+  In the TV style it is a page, as the TV app's: the film goes on small in a corner, and the next one begins once a countdown of ten seconds is over;
+  a click on the film, or Escape, goes back to it.
 - Skip Intro, over an episode's opening (Return presses it): from the chapters that name it, or a recap, else from the sound the episode has in
   common with the others of its season in its folder. The beginnings of the files are read behind everything else, and what they sound like is
   kept in `%LOCALAPPDATA%\Glassier\Lumen\Sounds`. An add-on's episodes have it by their chapters alone.
