@@ -54,6 +54,12 @@ public:
     virtual double CaptionInset() const { return 0.0; }
     // Whether the controls are there now.
     virtual bool Shown() const = 0;
+    // Where the pointer is on the timeline, or the knob it holds: over the bar, and the part of the film there, 0 to 1.
+    struct Pointed {
+        Glassier::Point at;
+        double value = 0.0;
+    };
+    virtual std::optional<Pointed> OnTimeline() const = 0;
     // What a card at the bottom's trailing end keeps free under it, for the bars.
     virtual double CardInset() const { return 72.0; }
 
@@ -79,6 +85,7 @@ protected:
     Targets targets_;
     Glassier::Platform::WindowHost* host_ = nullptr;
     double titleBar_ = 0.0;
+    double pointer_ = 0.0;         // where it last was, from the window's left
     double grab_ = 0.0;            // where a slider's knob is held, from its left
     std::optional<double> scrub_;  // the played part a held timeline shows
     std::optional<Panel> panel_;

@@ -390,7 +390,7 @@ App::WindowContent Player::Content() {
     content.overText = [this](Point point) { return !showing_ && browsing_ && catalogue_.OverText(point); };
     // On the next episode's page nothing else of the film's shows.
     const auto paged = [this] { return showing_ && showing_->next->Page().Shown(); };
-    content.moving = [this, paged] { return paged() ? showing_->next->Moving() || menus_->Moving() : (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving())); };
+    content.moving = [this, paged] { return paged() ? showing_->next->Moving() || menus_->Moving() : (showing_ ? Controls().Moving() : browsing_ ? catalogue_.Moving() : start_.Moving()) || menus_->Moving() || (showing_ && (note_.Moving() || showing_->next->Moving() || showing_->skip->Moving() || showing_->seek.Moving())); };
     content.wake = [this, paged] { return paged() ? showing_->next->Wake() : showing_ ? Controls().Wake() : browsing_ ? catalogue_.Wake() : start_.Wake(); };
     content.scroll = [this](const Platform::ScrollEvent& event) { Scroll(event); };
     content.drop = [this](Platform::DropPhase phase, Point, const std::vector<std::string>& files, Runtime::KeyModifiers) { return Drop(phase, files); };
@@ -468,6 +468,7 @@ bool Player::DrawFilm(const Stage& stage, std::vector<Render::Layer*>& order, st
     order.insert(order.end(), {&video.Root(), subtitles});
     order.insert(order.end(), over.begin(), over.end());
     if (!showing_->skip->Update(stage, controls.Shown(), controls.CardInset(), order, error) || !next.Update(stage, controls.CardInset(), order, error)) return false;
+    if (!showing_->seek.Update(stage, controls.OnTimeline(), order, error)) return false;
     return note_.Update(stage, media, order, error);
 }
 

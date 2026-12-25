@@ -28,6 +28,7 @@ public:
     bool Moving() const override;
     bool Shown() const override { return visibility_.Shown(); }
     std::optional<double> Wake() const override;
+    std::optional<Pointed> OnTimeline() const override;
     void Hold() override;
 
 private:
