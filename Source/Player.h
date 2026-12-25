@@ -1,10 +1,11 @@
 #pragma once
 
 // The player: a film with what stands over it (Showing.h), its menu and its settings, as a window's content. Another film takes its place in
-// the same window; the library keeps where each was left.
+// the same window; the library keeps where each was left. Without a film it shows the start screen (Start/StartScreen.h).
 #include "Controls/Menus.h"
 #include "Library.h"
 #include "Showing.h"
+#include "Start/StartScreen.h"
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Platform/WindowHost.h>
@@ -34,11 +35,13 @@ class Player {
 public:
     // Null and *error when the film cannot be opened. `remembers`: the library is read and written.
     static std::unique_ptr<Player> Open(const std::filesystem::path& film, const std::filesystem::path& assets, bool remembers, std::string* error);
+    // Without a film: the start screen.
+    static std::unique_ptr<Player> Start(const std::filesystem::path& assets, bool remembers);
     ~Player();
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
 
-    Glassier::Size Body() const { return showing_->Body(); }
+    Glassier::Size Body() const;
     // What a window of it shows and takes. It lives as long as the player.
     Glassier::App::WindowContent Content();
     // The player's window until it is closed; the options' body, stage and host are the player's to fill. 0, or 1 with *error.
@@ -47,11 +50,14 @@ public:
     // Another film in this one's place, opened on a thread of its own while this one goes on; the last asked for wins. A file that is no
     // film is told to the person, and this one stays. Any thread.
     void Change(const std::filesystem::path& film);
+    // The film put away and the start screen shown, at the next frame.
+    void Leave();
     // The film's place and tracks kept now.
     void Remember();
 
+    bool HasFilm() const { return showing_ != nullptr; }
     Media& Film() { return *showing_->media; }
-    Glassier::App::Stage& Stage() { return *stage_; }
+    Glassier::App::Stage& Theme() { return *stage_; }
     Glassier::App::SettingsWindow& Settings() { return *settings_; }
     Glassier::Platform::WindowHost* Host() const { return host_; }
     AvControls& Av() { return showing_->av; }
@@ -70,14 +76,17 @@ private:
     // A film with the window it is in, taken up where it was left.
     std::unique_ptr<Showing> Make(std::shared_ptr<Media> media, const std::filesystem::path& film);
     static void OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film);
-    // The film that waits, if one does, in the place of the one under `parent`.
+    // The film that waits, if one does, or the start screen, in the place of what is under `parent`.
     void TakeNext(Glassier::Render::Layer& parent);
     void Choose();
     std::vector<Glassier::Components::MenuItem> RecentItems();
     bool Draw(Glassier::Platform::WindowRenderer& renderer, Glassier::Render::Layer& parent, Glassier::Size body, double scale, std::string* error);
+    bool DrawFilm(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
+    bool DrawStart(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
     Glassier::Render::Layer* DrawDrop(Glassier::Platform::WindowRenderer& renderer, Glassier::Size body, double scale, std::string* error);
     bool Pointer(const Glassier::Platform::PointerEvent& event);
     bool Key(Glassier::Runtime::Key key, Glassier::Runtime::KeyPhase phase, Glassier::Runtime::KeyModifiers modifiers);
+    void Scroll(const Glassier::Platform::ScrollEvent& event);
     bool Drop(Glassier::Platform::DropPhase phase, const std::vector<std::string>& files);
     void Release();
     void SetHost(Glassier::Platform::WindowHost* host);
@@ -94,8 +103,10 @@ private:
     std::shared_ptr<Inbox> inbox_;
     Glassier::Render::Layer black_;
     std::shared_ptr<Menus> menus_;
-    std::unique_ptr<Showing> showing_;            // the window's thread changes it, under mutex_ for the pacing one
+    std::unique_ptr<Showing> showing_;            // null: the start screen; the window's thread changes it, under mutex_ for the pacing one
     std::unique_ptr<Glassier::Components::ControlLayers> drop_;
+    double volume_ = 1.0;                         // what the next film takes from the last
+    bool muted_ = false;
     bool dropping_ = false;                       // a film is dragged over the window
     double titleBar_ = 0.0;
     std::shared_ptr<std::atomic<bool>> tvStyle_ = std::make_shared<std::atomic<bool>>(false);   // the settings window's thread writes it too
@@ -104,6 +115,7 @@ private:
     Glassier::Platform::PressPhases phases_;
     mutable std::mutex mutex_;
     Glassier::Platform::WindowHost* host_ = nullptr;
+    StartScreen start_;                           // last: its thread asks for frames
 };
 
 } // namespace Lumen

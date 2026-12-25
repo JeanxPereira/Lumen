@@ -37,3 +37,14 @@ TEST_CASE("library: the films come back as they were kept") {
     CHECK(FromValue(list) == films);
     CHECK(PathText(PathOf(films[0].path)) == films[0].path);
 }
+
+TEST_CASE("library: the time a film has left, or its length when it starts again") {
+    const auto text = [](double position, double duration) { return TimeText({"a", "A", position, duration, 0, std::nullopt}); };
+    CHECK(text(2400.0, 6720.0) == "1 h 12 min left");
+    CHECK(text(3120.0, 6720.0) == "1 h left");
+    CHECK(text(600.0, 2280.0) == "28 min left");
+    CHECK(text(75.0, 100.0) == "Less than a minute left");
+    CHECK(text(0.0, 6720.0) == "1 h 52 min");
+    CHECK(text(6710.0, 6720.0) == "1 h 52 min");
+    CHECK(text(30.0, 0.0).empty());
+}

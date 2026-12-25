@@ -26,6 +26,8 @@ add_library(LumenPlayer STATIC
     Source/Library.cpp
     Source/Player.cpp
     Source/Showing.cpp
+    Source/Start/StartLayout.cpp
+    Source/Start/StartScreen.cpp
     Source/Controls/AvControls.cpp
     Source/Controls/ChaptersPopover.cpp
     Source/Controls/Menus.cpp
@@ -33,6 +35,8 @@ add_library(LumenPlayer STATIC
     Source/Controls/Targets.cpp
     Source/Controls/TvControls.cpp
     Source/Media/ChapterPictures.cpp
+    Source/Media/StillReader.cpp
+    Source/Media/Stills.cpp
     Source/Media/Media.cpp
     Source/Media/SubtitleStream.cpp
     Source/Media/Subtitles.cpp

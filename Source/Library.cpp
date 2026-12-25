@@ -3,6 +3,7 @@
 #include <Glassier/Platform/Preferences.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <utility>
@@ -64,6 +65,15 @@ double ResumeAt(const Seen& film) {
 }
 
 double PartPlayed(const Seen& film) { return film.duration > 0.0 ? std::clamp(ResumeAt(film) / film.duration, 0.0, 1.0) : 0.0; }
+
+std::string TimeText(const Seen& film) {
+    if (film.duration <= 0.0) return {};
+    const double at = ResumeAt(film);
+    const int minutes = static_cast<int>(std::lround((film.duration - at) / 60.0)), hours = minutes / 60;
+    std::string text = minutes < 1 ? "Less than a minute" : hours == 0 ? std::to_string(minutes) + " min" : std::to_string(hours) + " h";
+    if (hours > 0 && minutes % 60 > 0) text += " " + std::to_string(minutes % 60) + " min";
+    return at > 0.0 ? text + " left" : text;
+}
 
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most) {
     std::erase_if(films, [&](const Seen& other) { return other.path == film.path; });
