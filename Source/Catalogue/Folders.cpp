@@ -2,11 +2,13 @@
 
 #include "Catalogue/Artwork.h"
 #include "Catalogue/FileName.h"
+#include "Catalogue/Service.h"
 #include "Library.h"
 
 #include <Glassier/Platform/Preferences.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
@@ -92,16 +94,52 @@ void Folders::Run(std::stop_token stop) {
             std::vector<Found> more = FindFilms(PathOf(folder), stop);
             found.insert(found.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
         }
-        std::vector<Title> gathered = Gather(found, LatestYear());
-        Dress(gathered, stop);
-        auto titles = std::make_shared<const std::vector<Title>>(std::move(gathered));
+        std::vector<Title> titles = Gather(found, LatestYear());
+        Dress(titles, stop);
+        for (Title& title : titles) FillFrom(title, ServiceFolder(title));
         if (stop.stop_requested()) return;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            titles_ = std::move(titles), reading_ = wanted_;
-        }
-        if (changed_) changed_();
+        Give(titles, false);
+        AskService(std::move(titles), stop);
     }
+}
+
+void Folders::Give(std::vector<Title> titles, bool reading) {
+    auto given = std::make_shared<const std::vector<Title>>(std::move(titles));
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        titles_ = std::move(given), reading_ = reading || wanted_;
+    }
+    if (changed_) changed_();
+}
+
+// The titles first, the seasons' episodes after them all. Folders asked for meanwhile, or a service that does not answer, end it: the next
+// reading goes on from what is kept.
+void Folders::AskService(std::vector<Title> titles, const std::stop_token& stop) {
+    constexpr auto kPause = std::chrono::milliseconds(500);   // between two that are shown
+    const ServiceChoice choice = ChosenService();
+    if (!choice.on || !KeyShaped(choice.key)) return;
+    Service service(choice.key);
+    bool changed = false;
+    auto shown = std::chrono::steady_clock::now();
+    for (const bool episodes : {false, true})
+        for (Title& title : titles) {
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                if (stop.stop_requested() || wanted_) return;
+            }
+            const bool told = !title.poster.empty() && !title.plot.empty() && (title.kind == Title::Kind::Film || std::ranges::none_of(title.videos, [](const Video& video) { return video.plot.empty(); }));
+            if (told) continue;
+            bool found = false;
+            const ServiceAnswer answer = service.Ask(title, episodes, found);
+            if (found) FillFrom(title, ServiceFolder(title)), changed = true;
+            if (answer != ServiceAnswer::Good) {
+                std::fprintf(stderr, "Lumen: TMDB %s\n", answer == ServiceAnswer::BadKey ? "did not take the key" : "did not answer");
+                if (changed) Give(titles, false);
+                return;
+            }
+            if (const auto now = std::chrono::steady_clock::now(); changed && now - shown >= kPause) Give(titles, false), changed = false, shown = now;
+        }
+    if (changed) Give(std::move(titles), false);
 }
 
 } // namespace Lumen

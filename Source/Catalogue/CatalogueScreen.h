@@ -3,7 +3,7 @@
 // The catalogue over the person's folders, composed as the TV app's (Evidence: VideosUI, Tv*26B131.md): a sidebar, a page of shelves, the
 // films and the shows in grids, and the page of a title with its seasons and episodes. The pictures come from the films themselves.
 //
-// Open seams: CatalogueService (what no file beside a film says, asked of a service), ShelfPan (a shelf turns by its arrows
+// Open seams: ShelfPan (a shelf turns by its arrows
 // alone; a touchpad's pan across it does nothing), ShelfArrowMaterial (a flat fill: the material under Apple's arrows is not read),
 // BannerExtension (the banner runs on under the sidebar in place of Apple's mirrored edge), PagePush (pages change at once: the slide is not read).
 #include "Catalogue/Folders.h"

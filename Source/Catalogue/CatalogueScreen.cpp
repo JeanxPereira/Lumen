@@ -346,7 +346,7 @@ struct Shelf {
         for (const Card& each : cards) {
             Card placed = each;
             placed.width = card, placed.hovered = Tells(3);
-            row.push_back(Element(std::move(placed)).Id(each.id));
+            row.push_back(Element(std::move(placed)).Id(each.id + " " + each.art));   // another picture is another card: this one keeps its own
         }
         Element shelf = HStack({Top, kCardGap}, std::move(row))
                             .FixedSize(true, false)
@@ -508,7 +508,7 @@ Element TitlePage(const Model& model, const Title& title) {
     // The file says what it is made of when a picture of it is read; the banner may have another.
     if (model->KnownOf(video.path) == nullptr) model->Look(video.path, kSmallStill, kSmallStill * 9 / 16, [](const std::shared_ptr<const Still>&) {});
 
-    std::vector<Element> column{Element(TitleName{model, title.name, title.logo}).Id("name " + title.id)};
+    std::vector<Element> column{Element(TitleName{model, title.name, title.logo}).Id("name " + title.id + " " + title.logo)};
     const auto below = [&](Element part, double top) { column.push_back(std::move(part).Padding(Runtime::EdgeInsets{top, 0.0, 0.0, 0.0})); };
     if (show) {
         std::string which = (video.season.value_or(1) == 0 ? "Special " : "S" + std::to_string(video.season.value_or(1)) + ", E") + std::to_string(video.episode);
@@ -579,7 +579,7 @@ Element GridPage(const Model& model, Title::Kind kind, const char* heading) {
     const double width = PageWidth(*model), card = CardWidth(style, width);
     std::vector<Runtime::GridSection> sections(1);
     for (const Title& title : *model->titles)
-        if (title.kind == kind) sections[0].cells.push_back(Element(TitleCard(model, title, card, tall)).Id("cell " + title.id));
+        if (title.kind == kind) sections[0].cells.push_back(Element(TitleCard(model, title, card, tall)).Id("cell " + title.id + " " + (tall ? title.poster : title.backdrop)));
     Runtime::GridItem column;
     column.kind = Runtime::GridItem::Kind::Fixed, column.a = card, column.spacing = kCardGap;
     Runtime::LazyVGridOptions grid;

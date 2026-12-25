@@ -10,7 +10,9 @@
 #include <Glassier/Components/GroupedForm.h>
 #include <Glassier/Components/LayerParts.h>
 #include <Glassier/Components/PushButton.h>
+#include <Glassier/Components/Primitives.h>
 #include <Glassier/Components/SegmentedControl.h>
+#include <Glassier/Components/Switch.h>
 #include <Glassier/Components/Text.h>
 #include <Glassier/Platform/FileChooser.h>
 #include <Glassier/UI.h>
@@ -43,6 +45,7 @@ struct PlayerPane {
     std::shared_ptr<std::atomic<bool>> tv;
     std::function<void()> changed, foldersChanged;
     Runtime::State<int> style = 0, startLayout = 0, folders = 0;
+    Runtime::State<std::string> said = std::string();   // what came of the key pasted last
     Runtime::Element body() {
         using namespace Components;
         const auto choose = [tv = tv, changed = changed, style = style](int index) mutable {
@@ -68,7 +71,36 @@ struct PlayerPane {
         if (kept.empty()) kept.push_back(FormRow("Add one in the Library", Components::Text("None", 13.0, HierarchicalLevel::Secondary)));
         return GroupedFormView({FormSection(std::nullopt, {FormRow("Controls", SegmentedControl({"AVKit", "TV"}, *tv ? 1 : 0, choose)),
                                                            FormRow("Start Screen", SegmentedControl({"Stage", "Shelf", "Light"}, static_cast<int>(ChosenStartLayout()), start))}),
-                                FormSection("Library Folders", std::move(kept))});
+                                FormSection("Library Folders", std::move(kept)), ServiceSection()});
+    }
+    // TMDB asks that its mark of authorship be shown where it is used.
+    Components::FormSectionSpec ServiceSection() {
+        using namespace Components;
+        const ServiceChoice choice = ChosenService();
+        const auto keep = [folders = folders, foldersChanged = foldersChanged](const ServiceChoice& chosen) {
+            ChooseService(chosen);
+            folders.Set(*folders + 1);
+            if (foldersChanged) foldersChanged();
+        };
+        const auto paste = [keep, said = said] {
+            std::string key = Platform::ClipboardText();
+            std::erase_if(key, [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; });
+            if (!KeyShaped(key)) return said.Set("The clipboard has no key");
+            const ServiceAnswer answer = TryKey(key);
+            if (answer == ServiceAnswer::BadKey) return said.Set("TMDB did not take it");
+            said.Set(answer == ServiceAnswer::Good ? "TMDB took it" : "Kept; TMDB did not answer");
+            keep({ChosenService().on, key});
+        };
+        std::vector<Runtime::Element> key;
+        key.push_back(Components::Text(!said->empty() ? *said : choice.key.empty() ? "None" : "Ends in " + choice.key.substr(choice.key.size() - std::min<std::size_t>(choice.key.size(), 4)), 13.0, HierarchicalLevel::Secondary));
+        key.push_back(PushButton("Paste", paste));
+        if (!choice.key.empty()) key.push_back(PushButton("Remove", [keep, said = said] { said.Set({}), keep({}); }));
+        ControlOverlay note;
+        note.pointSize = 11.0;
+        note.text = "Posters and stories for films without files of their own. Lumen sends TMDB their names and years. This product uses the TMDB API but is not endorsed or certified by TMDB.";
+        return FormSection("Film Information", {FormRow("Ask TMDB", Switch(choice.on, [keep](bool on) { keep({on, ChosenService().key}); })),
+                                                FormRow("API Key", Runtime::HStack({.spacing = 8.0}, std::move(key))),
+                                                FormCellRow(LevelBlock(std::move(note), HierarchicalLevel::Secondary))});
     }
     bool operator==(const PlayerPane& other) const { return tv == other.tv; }
 };

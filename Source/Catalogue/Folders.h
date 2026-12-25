@@ -1,7 +1,8 @@
 #pragma once
 
 // The person's folders of films as a source of titles: which they are (preferences, domain "Lumen", key "Folders") and what is in them,
-// read on a thread of its own.
+// read on a thread of its own. What no
+// file there says is then asked of the service, when the person chose to (Service.h).
 
 #include "Catalogue/Catalogue.h"
 
@@ -37,6 +38,8 @@ public:
 
 private:
     void Run(std::stop_token stop);
+    void AskService(std::vector<Title> titles, const std::stop_token& stop);
+    void Give(std::vector<Title> titles, bool reading);
 
     std::function<void()> changed_;
     mutable std::mutex mutex_;

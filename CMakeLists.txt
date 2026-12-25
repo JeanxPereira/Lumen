@@ -30,6 +30,7 @@ add_library(LumenPlayer STATIC
     Source/Catalogue/CatalogueScreen.cpp
     Source/Catalogue/FileName.cpp
     Source/Catalogue/Folders.cpp
+    Source/Catalogue/Service.cpp
     Source/Catalogue/Shelf.cpp
     Source/Showing.cpp
     Source/Start/StartLayout.cpp
@@ -47,12 +48,16 @@ add_library(LumenPlayer STATIC
     Source/Media/Media.cpp
     Source/Media/SubtitleStream.cpp
     Source/Media/Subtitles.cpp
+    Source/Net/Fetch.cpp
     Source/Video/ToneMap.cpp
     Source/Video/VideoLayer.cpp)
 if(WIN32)
-    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Win32.cpp Source/Media/Card_Win32.cpp Source/Video/VideoLayer_Win32.cpp Source/CommandLine_Win32.cpp Source/Pace_Win32.cpp Source/Net/Fetch_Win32.cpp)
+    target_link_libraries(LumenPlayer PRIVATE winhttp)
 else()
-    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp)
+    target_sources(LumenPlayer PRIVATE Source/Media/Audio_Linux.cpp Source/Media/Card_Linux.cpp Source/Video/VideoLayer_Linux.cpp Source/CommandLine_Linux.cpp Source/Pace_Linux.cpp Source/Net/Fetch_Linux.cpp)
+    find_package(CURL REQUIRED)
+    target_link_libraries(LumenPlayer PRIVATE CURL::libcurl)
 endif()
 target_include_directories(LumenPlayer PUBLIC Source)
 target_link_libraries(LumenPlayer PUBLIC GlassierApp FFmpeg)
@@ -79,10 +84,17 @@ ffmpeg_copy_runtime(LumenCheck)
 
 # The logic with no film, window or card: ctest --preset windows-release.
 enable_testing()
-add_executable(LumenTests Tests/TestCatalogue.cpp Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Folders.cpp Source/Catalogue/Shelf.cpp Source/Library.cpp Source/Media/Kinds.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
+add_executable(LumenTests Tests/TestCatalogue.cpp Tests/TestLibrary.cpp Tests/TestSubtitles.cpp Tests/TestTargets.cpp Tests/TestToneMap.cpp Source/Captions.cpp Source/Catalogue/Artwork.cpp Source/Catalogue/Catalogue.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Folders.cpp Source/Catalogue/Service.cpp Source/Catalogue/Shelf.cpp Source/Library.cpp Source/Net/Fetch.cpp Source/Media/Kinds.cpp Source/Controls/Targets.cpp Source/Media/Subtitles.cpp Source/Video/ToneMap.cpp)
 target_include_directories(LumenTests PRIVATE Source)
 target_link_libraries(LumenTests PRIVATE GlassierApp doctest::doctest_with_main)
 glassier_target_warnings(LumenTests)
+if(WIN32)
+    target_sources(LumenTests PRIVATE Source/Net/Fetch_Win32.cpp)
+    target_link_libraries(LumenTests PRIVATE winhttp)
+else()
+    target_sources(LumenTests PRIVATE Source/Net/Fetch_Linux.cpp)
+    target_link_libraries(LumenTests PRIVATE CURL::libcurl)
+endif()
 # doctest numbers its test cases with __COUNTER__.
 target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
 add_test(NAME LumenTests COMMAND LumenTests)

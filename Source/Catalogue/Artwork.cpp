@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -191,6 +192,55 @@ std::optional<Nfo> ReadNfo(std::string_view text) {
         }
     }
     return rooted ? std::optional(nfo) : std::nullopt;
+}
+
+std::string WriteNfo(const Nfo& nfo, const char* root) {
+    std::string text = std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<") + root + ">\n";
+    const auto line = [&](const char* name, const std::string& words) {
+        if (words.empty()) return;
+        text += std::string("  <") + name + ">";
+        for (const char c : words) {
+            if (c == '&') text += "&amp;";
+            else if (c == '<') text += "&lt;";
+            else if (c == '>') text += "&gt;";
+            else text += c;
+        }
+        text += std::string("</") + name + ">\n";
+    };
+    line("title", nfo.title), line("plot", nfo.plot), line("mpaa", nfo.certificate);
+    if (nfo.year != 0) line("year", std::to_string(nfo.year));
+    for (const std::string& genre : nfo.genres) line("genre", genre);
+    for (const std::string& director : nfo.directors) line("director", director);
+    for (const std::string& name : nfo.cast) text += "  <actor>\n  ", line("name", name), text += "  </actor>\n";
+    return text + "</" + root + ">\n";
+}
+
+std::string EpisodeName(int season, int episode) {
+    char name[32];
+    std::snprintf(name, sizeof name, "S%02dE%02d", season, episode);
+    return name;
+}
+
+void FillFrom(Title& title, const fs::path& folder) {
+    Listings listings;
+    const auto fill = [](auto& what, auto with) {
+        if (what.empty()) what = std::move(with);
+    };
+    fill(title.poster, listings.Find(folder, {"poster"}, {".jpg"}));
+    fill(title.backdrop, listings.Find(folder, {"fanart"}, {".jpg"}));
+    fill(title.logo, listings.Find(folder, {"clearlogo"}, {".png"}));
+    if (std::optional<Nfo> nfo = NfoAt(listings.Find(folder, {title.kind == Title::Kind::Show ? "tvshow" : "movie"}, {".nfo"}))) {
+        if (title.year == 0) title.year = nfo->year;
+        fill(title.plot, std::move(nfo->plot)), fill(title.certificate, std::move(nfo->certificate));
+        fill(title.genres, std::move(nfo->genres)), fill(title.directors, std::move(nfo->directors)), fill(title.cast, std::move(nfo->cast));
+    }
+    if (title.kind != Title::Kind::Show) return;
+    for (Video& video : title.videos) {
+        const std::string name = EpisodeName(video.season.value_or(1), video.episode);
+        fill(video.still, listings.Find(folder, {name + "-thumb"}, {".jpg"}));
+        if (!video.title.empty() && !video.plot.empty()) continue;
+        if (std::optional<Nfo> nfo = NfoAt(listings.Find(folder, {name}, {".nfo"}))) fill(video.title, std::move(nfo->title)), fill(video.plot, std::move(nfo->plot));
+    }
 }
 
 void Dress(std::vector<Title>& titles, std::stop_token stop) {

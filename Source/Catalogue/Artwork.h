@@ -6,6 +6,7 @@
 // (poster.jpg, fanart.jpg, clearlogo.png, movie.nfo, tvshow.nfo); an episode's picture is Episode-thumb.jpg.
 #include "Catalogue/Catalogue.h"
 
+#include <filesystem>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -23,6 +24,14 @@ struct Nfo {
 
 // None for a text that is not such an XML (some hold only a link).
 std::optional<Nfo> ReadNfo(std::string_view text);
+
+// One that ReadNfo reads, its root the kind's ("movie").
+std::string WriteNfo(const Nfo& nfo, const char* root);
+
+// What a title and its episodes still lack, from a folder that keeps it for this title alone: the plain names, and S01E02.nfo and
+// S01E02-thumb.jpg for an episode.
+void FillFrom(Title& title, const std::filesystem::path& folder);
+std::string EpisodeName(int season, int episode);
 
 // The titles with what lies beside their files.
 void Dress(std::vector<Title>& titles, std::stop_token stop);
