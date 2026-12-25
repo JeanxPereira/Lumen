@@ -23,7 +23,7 @@ constexpr Size kSoundBody{480.0, 270.0};   // a sound alone
 } // namespace
 
 Showing::Showing(std::shared_ptr<Media> film, Place from, const std::shared_ptr<Menus>& menus, const std::filesystem::path& assets, std::function<void()> redraw)
-    : media(std::move(film)), place(std::move(from)), captions(media, assets), av(media, menus, assets), tv(media, menus, assets) {
+    : media(std::move(film)), place(std::move(from)), captions(media, assets), av(media, menus, assets), tv(media, menus, assets), seek(*media, place, assets, redraw) {
     // The chapters' pictures, decoded beside the playing, at twice the list's thumbnail. A server may refuse a second connection.
     if (!place.Remote() && !media->Chapters().empty() && media->HasVideo())
         tv.Chapters().SetPictures(std::make_shared<ChapterPictures>(place.file, static_cast<int>(std::lround(Components::TvChapterThumbnail.width * 2.0)),
@@ -64,7 +64,7 @@ void Showing::AskSubtitles(std::vector<Photon::Addon> addOns, std::optional<Chos
 void Showing::Release() {
     if (next) next->Release();
     if (skip) skip->Release();
-    av.Release(), tv.Release(), captions.Release(), video.Release();
+    av.Release(), tv.Release(), seek.Release(), captions.Release(), video.Release();
 }
 
 std::string NameOf(const Media& media, const std::filesystem::path& file) {

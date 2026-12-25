@@ -71,6 +71,8 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and
   nothing passes through memory. On Linux (VA-API) and for a codec the card lacks, the picture goes up from memory and a compute
   kernel converts it; pictures that are not 8-bit 4:2:0 are converted on the CPU first there.
+- The pointer over the timeline, or the knob it holds, shows the film's picture there and its time. From a server a picture is asked for where the
+  pointer rests, by a second connection, which is let go when it is not used; none are of a playlist's film, or where the server refuses.
 - Two styles of controls, AVKit's and the TV app's (Tab changes), with seeking, the sound and subtitle tracks, the speed and the
   chapters; the secondary button opens a menu with the same.
 - Subtitles: the file's own tracks, text or pictures, and the files beside it (`Film.srt`, `Film.pt-BR.srt`), drawn as macOS draws

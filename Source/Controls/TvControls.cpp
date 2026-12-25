@@ -95,6 +95,7 @@ void TvControls::Pointer(PointerPhase phase, Point at) {
     const double now = Now();
     if (phase == PointerPhase::Leave || phase == PointerPhase::Cancel) visibility_.PointerExited();
     else visibility_.PointerMoved(at, now, !media_->Paused());
+    pointer_ = at.x;
     targets_.Pointer(phase, at);
     // The menu that opened takes the rest of the press.
     if (phase == PointerPhase::Down && menus_->Open()) targets_.Pointer(PointerPhase::Cancel, at);
@@ -206,6 +207,15 @@ bool TvControls::Moving() const {
 std::optional<double> TvControls::Wake() const {
     if (const std::optional<double> deadline = visibility_.Deadline()) return std::max(*deadline - Now(), 0.0);
     return std::nullopt;
+}
+
+std::optional<Style::Pointed> TvControls::OnTimeline() const {
+    const Rect& bar = layout_.bar;
+    const double knob = layout_.thumb.width;
+    if (!visibility_.Shown() || layout_.bar.width <= 0.0 || (!scrub_ && (press_ || menus_->Open() || targets_.Hovered() != Timeline))) return std::nullopt;
+    // A press would bring the knob's middle there.
+    const double value = scrub_ ? *scrub_ : C::TvSliderValue(bar, pointer_, knob * 0.5);
+    return Pointed{{bar.x + knob * 0.5 + value * (bar.width - knob), layout_.timeline.y}, value};
 }
 
 C::TvControlsModel TvControls::Model(double now) const {

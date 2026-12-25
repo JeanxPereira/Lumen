@@ -1,11 +1,14 @@
 #pragma once
 
 // Pictures of a film taken apart from its playing, decoded in memory and kept small: a chapter's, or the one where a film was left.
+#include "Photon/Network.h"
+
 #include <Glassier/Types.h>
 
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -29,6 +32,8 @@ class StillReader {
 public:
     // Null when the file cannot be opened or has no pictures. `stop` ends a reading that goes on; it outlives the reader.
     static std::unique_ptr<StillReader> Open(const std::filesystem::path& file, const std::atomic<bool>& stop);
+    // The same from a server, by a connection of its own, and not of a playlist, whose pieces are read whole; `cancel` ends what waits for the network.
+    static std::unique_ptr<StillReader> Open(const Photon::FilmAddress& film, std::stop_token cancel, const std::atomic<bool>& stop);
     ~StillReader();
     StillReader(const StillReader&) = delete;
     StillReader& operator=(const StillReader&) = delete;
@@ -42,7 +47,11 @@ public:
 
 private:
     explicit StillReader(const std::atomic<bool>& stop) : stop_(stop) {}
+    bool Begin();
+    bool SeekTo(double seconds);
+    bool Read();
     const std::atomic<bool>& stop_;
+    std::unique_ptr<Photon::RemoteFilm> film_;   // a server's: format_ is its own
     AVFormatContext* format_ = nullptr;
     AVCodecContext* decoder_ = nullptr;
     AVFrame* frame_ = nullptr;

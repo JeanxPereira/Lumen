@@ -60,12 +60,14 @@ add_library(LumenPlayer STATIC
     Source/Controls/AvControls.cpp
     Source/Controls/ChaptersPopover.cpp
     Source/Controls/Menus.cpp
+    Source/Controls/SeekCard.cpp
     Source/Controls/Style.cpp
     Source/Controls/Targets.cpp
     Source/Controls/TvControls.cpp
     Source/Media/ChapterPictures.cpp
     Source/Media/Kinds.cpp
     Source/Media/SoundPrint.cpp
+    Source/Media/SeekPictures.cpp
     Source/Media/StillReader.cpp
     Source/Media/Stills.cpp
     Source/Media/Media.cpp

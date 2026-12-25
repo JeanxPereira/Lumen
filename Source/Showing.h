@@ -5,6 +5,7 @@
 #include "Captions.h"
 #include "Controls/AvControls.h"
 #include "Controls/Menus.h"
+#include "Controls/SeekCard.h"
 #include "Controls/TvControls.h"
 #include "Library.h"
 #include "Media/Media.h"
@@ -48,6 +49,7 @@ struct Showing {
     std::unique_ptr<AddOnSubtitles> added;   // null: no one is asked
     std::unique_ptr<UpNext> next;            // the episode after it
     std::unique_ptr<SkipButton> skip;        // over its opening
+    SeekCard seek;                           // over the timeline
 };
 
 // What a film is called: its title tag, else its file's name.

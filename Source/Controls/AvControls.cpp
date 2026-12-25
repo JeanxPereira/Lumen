@@ -82,6 +82,7 @@ void AvControls::Place() {
 void AvControls::Pointer(PointerPhase phase, Point at) {
     if (phase == PointerPhase::Leave || phase == PointerPhase::Cancel) visibility_.PointerExited();
     else visibility_.PointerMoved(Now());
+    pointer_ = at.x;
     targets_.Pointer(phase, at);
     visibility_.SetPointerOverControls(held_ || targets_.Hovered());
     // The glasses' flex: a press goes to the one it lands on, everything else to the three.
@@ -212,6 +213,15 @@ bool AvControls::Moving() const {
 std::optional<double> AvControls::Wake() const {
     if (const std::optional<double> deadline = visibility_.Deadline()) return std::max(*deadline - Now(), 0.0);
     return std::nullopt;
+}
+
+std::optional<Style::Pointed> AvControls::OnTimeline() const {
+    const Rect& bar = layout_.scrubber;
+    const double knob = layout_.knob.width;
+    if (!visibility_.Shown() || !layout_.barShown || (!scrub_ && (press_ || menus_->Open() || targets_.Hovered() != Scrubber))) return std::nullopt;
+    // A press would bring the knob's middle there.
+    const double value = scrub_ ? *scrub_ : C::PlayerScrubberValue(bar, pointer_, knob * 0.5);
+    return Pointed{{bar.x + knob * 0.5 + value * (bar.width - knob), layout_.bar.y}, value};
 }
 
 C::PlayerControlsModel AvControls::Model(double now) const {

@@ -11,6 +11,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -21,19 +22,47 @@ namespace Lumen {
 
 std::unique_ptr<StillReader> StillReader::Open(const std::filesystem::path& file, const std::atomic<bool>& stop) {
     std::unique_ptr<StillReader> reader(new StillReader(stop));
-    reader->frame_ = av_frame_alloc(), reader->packet_ = av_packet_alloc();
     const std::u8string name = file.u8string();
     if (avformat_open_input(&reader->format_, reinterpret_cast<const char*>(name.c_str()), nullptr, nullptr) < 0 || avformat_find_stream_info(reader->format_, nullptr) < 0) return nullptr;
+    return reader->Begin() ? std::move(reader) : nullptr;
+}
+
+std::unique_ptr<StillReader> StillReader::Open(const Photon::FilmAddress& film, std::stop_token cancel, const std::atomic<bool>& stop) {
+    std::unique_ptr<StillReader> reader(new StillReader(stop));
+    Photon::Failure failure;
+    using std::chrono::milliseconds;
+    reader->film_ = Photon::RemoteFilm::Open(film, std::move(cancel), &failure, {.open = milliseconds(10000), .silence = milliseconds(5000), .reconnectSeconds = 2, .read = milliseconds(8000)});
+    if (!reader->film_) return nullptr;
+    reader->format_ = reader->film_->Format();
+    const std::string_view kind = reader->format_->iformat->name;
+    if (kind.starts_with("hls") || kind.starts_with("dash")) return nullptr;
+    return reader->Begin() ? std::move(reader) : nullptr;
+}
+
+bool StillReader::Begin() {
+    frame_ = av_frame_alloc(), packet_ = av_packet_alloc();
     const AVCodec* codec = nullptr;
-    reader->index_ = av_find_best_stream(reader->format_, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-    if (reader->index_ < 0 || codec == nullptr) return nullptr;
-    reader->decoder_ = avcodec_alloc_context3(codec);
-    if (reader->decoder_ == nullptr || avcodec_parameters_to_context(reader->decoder_, reader->format_->streams[reader->index_]->codecpar) < 0) return nullptr;
-    reader->decoder_->thread_count = 1;
+    index_ = av_find_best_stream(format_, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    if (index_ < 0 || codec == nullptr) return false;
+    decoder_ = avcodec_alloc_context3(codec);
+    if (decoder_ == nullptr || avcodec_parameters_to_context(decoder_, format_->streams[index_]->codecpar) < 0) return false;
+    decoder_->thread_count = 1;
     // Only the key pictures are decoded: the one the seek lands on is the one taken.
-    reader->decoder_->skip_frame = AVDISCARD_NONKEY;
-    if (avcodec_open2(reader->decoder_, codec, nullptr) < 0) return nullptr;
-    return reader;
+    decoder_->skip_frame = AVDISCARD_NONKEY;
+    // Nor is what goes with them read, where a file keeps it apart.
+    for (unsigned i = 0; i < format_->nb_streams; ++i)
+        if (static_cast<int>(i) != index_) format_->streams[i]->discard = AVDISCARD_ALL;
+    return avcodec_open2(decoder_, codec, nullptr) >= 0;
+}
+
+bool StillReader::SeekTo(double seconds) {
+    if (film_) return !film_->Seek(seconds);
+    return av_seek_frame(format_, index_, static_cast<std::int64_t>(std::llround(seconds / av_q2d(format_->streams[index_]->time_base))), AVSEEK_FLAG_BACKWARD) >= 0;
+}
+
+bool StillReader::Read() {
+    Photon::Failure failure;
+    return film_ ? film_->Read(packet_, &failure) == Photon::RemoteFilm::Got::Packet : av_read_frame(format_, packet_) >= 0;
 }
 
 StillReader::~StillReader() {
@@ -41,7 +70,7 @@ StillReader::~StillReader() {
     av_packet_free(&packet_);
     av_frame_free(&frame_);
     if (decoder_ != nullptr) avcodec_free_context(&decoder_);
-    if (format_ != nullptr) avformat_close_input(&format_);
+    if (!film_ && format_ != nullptr) avformat_close_input(&format_);
 }
 
 double StillReader::Duration() const { return format_->duration > 0 ? static_cast<double>(format_->duration) / AV_TIME_BASE : 0.0; }
@@ -84,14 +113,13 @@ std::vector<double> StillReader::ChapterStarts() const {
 // The stream is sought to the key picture and the first picture that comes out is taken: no more than one group of pictures is read.
 std::shared_ptr<const Glassier::Image> StillReader::Take(double seconds, int width, int height, bool fit) {
     const double start = format_->start_time != AV_NOPTS_VALUE ? static_cast<double>(format_->start_time) / AV_TIME_BASE : 0.0;
-    const auto at = static_cast<std::int64_t>(std::llround((seconds + start) / av_q2d(format_->streams[index_]->time_base)));
     // A picture's own file is not sought in: its one packet is already read, and a seek drops it.
     const std::string_view kind = format_->iformat->name;
-    if (!kind.starts_with("image2") && !kind.ends_with("_pipe") && av_seek_frame(format_, index_, at, AVSEEK_FLAG_BACKWARD) < 0) return nullptr;
+    if (!kind.starts_with("image2") && !kind.ends_with("_pipe") && !SeekTo(seconds + start)) return nullptr;
     avcodec_flush_buffers(decoder_);
     bool got = false;
     // No more than a few hundred packets: a stream that gives no picture by then is left without one.
-    for (int read = 0; read < 600 && !got && !stop_ && av_read_frame(format_, packet_) >= 0; ++read) {
+    for (int read = 0; read < 600 && !got && !stop_ && Read(); ++read) {
         if (packet_->stream_index == index_ && (packet_->flags & AV_PKT_FLAG_KEY) != 0 && avcodec_send_packet(decoder_, packet_) >= 0) {
             // The decoder holds a picture back for the ones that would come before it: the end of the stream is told, and it gives it.
             got = avcodec_receive_frame(decoder_, frame_) >= 0;
