@@ -43,6 +43,8 @@ std::vector<std::string> CaptionLines(const std::string& text, double width, dou
 
 // What the players' subtitles menus show of a film's tracks, and the caption styles.
 Glassier::Components::SubtitleChoices SubtitleChoicesOf(const Media& media);
+// A subtitles menu's rows, or a menu's with those in a submenu, whose languages are put as GroupTracks has them: the add-ons may have a hundred tracks.
+void ArrangeLanguages(std::vector<Glassier::Components::MenuItem>& rows, const Media& media);
 // The names of its sound tracks, as the audio menus show them.
 std::vector<std::string> SoundTrackNames(const Media& media);
 

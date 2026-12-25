@@ -4,13 +4,15 @@
 //   Else in its window, which leaves the focus where it is. --capture <png> writes its picture after a hundred frames (--after <n>), with <png>.popup.png
 //       of a menu or popover in a window of its own and <png>.settings.png of the settings window; --popups gives every menu its window;
 //       --timing prints the frames' times and the film's at the end.
+//   --address <url> plays what is there, as a film of an add-on's, in place of a file.
 // Either: --style tv, --dark, --light, --controls holds the controls shown, --scrub holds the TV style's timeline as a scrub does, --speeds,
 //   --subtitle-menu, --audio, --chapters (--chapter-scroll <lines>, --chapter-hover <row>) and --context open a menu, --settings <pane> the
 //   settings window, --glass <0 to 1> tints them; --paused, --at <seconds>, --rate <n>,
 //   --volume <0 to 1>, --mute, --track <n>, --subtitles <track, on or off>, --subtitle-style <0 to 3> and --tracks (prints them) are the film's.
 //   --remember reads and writes the films played (GLASSIER_PREFERENCES names a folder that is not the person's), --then <film> changes to it.
-//   --start stage|shelf|light: no film, the start screen (it writes that choice); --leave puts the film away for it.
+//   --start stage|shelf|light: no film, the start screen (it writes that choice); --start library: the catalogue; --leave puts the film away for it.
 //   --drag <file> holds a file over the window, --drop <file> lets it go there.
+//   --add-on <address> asks an add-on who it is, as the Add-ons pane does (--settings Add-ons shows it); it is not kept.
 //   --state prints how the film is at the end.
 #include "CommandLine.h"
 #include "Player.h"
@@ -110,6 +112,7 @@ int RunInWindow(const App::Arguments& arguments, Lumen::Player& player, std::str
         // The frames come though nothing moves.
         content.moving = [] { return true; };
     }
+    if (const auto address = arguments.Value("--add-on")) player.AddOns().Look(*address);
     if (const auto pane = arguments.Value("--settings")) {
         if (const auto png = arguments.Value("--capture")) player.Settings().Capture(std::filesystem::path(*png).replace_extension(".settings.png"));
         player.Settings().Open(false, *pane);
@@ -130,11 +133,13 @@ int main(int argc, char** argv) {
     const auto film = Lumen::FileArgument(argc, argv);
     const std::filesystem::path assets = Lumen::FindAssets();
     const auto start = arguments.Value("--start");
-    if ((!film && !start) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
+    const auto address = arguments.Value("--address");
+    if ((!film && !start && !address) || assets.empty()) return std::fprintf(stderr, "LumenCheck: <film>, with Assets from ExtractApple\n"), 2;
     Timing::SetEnabled(arguments.Has("--timing"));
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(*film, assets, arguments.Has("--remember"), &error);
-    if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
+    const std::unique_ptr<Lumen::Player> player = start ? Lumen::Player::Start(assets, arguments.Has("--remember")) : Lumen::Player::Open(address ? Lumen::Place{{}, {*address, {}}, "From an address"} : Lumen::Place{.file = *film}, assets, arguments.Has("--remember"), &error);
+    if (start == "library") player->Browse(true);
+    else if (start) Lumen::ChooseStartLayout(*start == "light" ? Lumen::StartLayout::Light : *start == "shelf" ? Lumen::StartLayout::Shelf : Lumen::StartLayout::Stage);
     if (!player) return std::fprintf(stderr, "LumenCheck: %s\n", error.c_str()), 1;
     if (player->HasFilm()) PrepareFilm(arguments, player->Film()), PreparePlayer(arguments, *player);
     else if (arguments.Has("--context")) player->OpenMenu({420.0, 180.0}, false);

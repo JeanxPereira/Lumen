@@ -3,6 +3,7 @@
 // A film being played: its file read and decoded on a thread of its own (FFmpeg), its sound sent out, its pictures handed over by
 // the sound's clock.
 
+#include "Media/Place.h"
 #include "Media/Subtitles.h"
 #include "Video/ToneMap.h"
 
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -58,10 +60,18 @@ struct Chapter {
     double start = 0.0;
 };
 
+// Subtitles that are not the file's: what is told of them, and how they are read once they are chosen, on a thread of its own; none when they
+// cannot be.
+struct AddedSubtitles {
+    SubtitleTrack track;
+    std::function<std::optional<SubtitleCues>(std::stop_token)> read;
+};
+
 class Media {
 public:
-    // Null and *error when the file cannot be opened or has neither picture nor sound that FFmpeg decodes.
-    static std::unique_ptr<Media> Open(const std::filesystem::path& file, std::string* error);
+    // Null and *error when the film cannot be opened or has neither picture nor sound that FFmpeg decodes. An address may take long: `stop`
+    // gives up its opening, and does nothing to a film that is open once it is another opening's.
+    static std::unique_ptr<Media> Open(const Place& place, std::stop_token stop, std::string* error);
     virtual ~Media() = default;
 
     // Starts the decoding, the picture's on `device` when it can be. Once, before the first Frame.
@@ -79,11 +89,16 @@ public:
     virtual std::vector<SoundTrack> SoundTracks() const = 0;
     virtual std::size_t HeardSoundTrack() const = 0;
     virtual void SetSoundTrack(std::size_t index) = 0;
-    // The film's subtitle tracks: the files beside it first, then the file's own. The one shown (none: off), and another chosen.
+    // The film's subtitle tracks: the files beside it first, then the file's own, then the ones added. The one shown (none: off), and another chosen.
     virtual std::vector<SubtitleTrack> SubtitleTracks() const = 0;
     virtual std::optional<std::size_t> ShownSubtitles() const = 0;
     virtual void SetSubtitles(std::optional<std::size_t> index) = 0;
-    // The track "On" brings back: the last one shown, else the one the file marks as its default, else the first. None without tracks.
+    // More tracks, after those there are, whose places stay. Any thread.
+    virtual void AddSubtitles(std::vector<AddedSubtitles> more) = 0;
+    // Another number when a track was added, or read: what is shown may be another though the film is paused.
+    virtual std::size_t SubtitlesRevision() const = 0;
+    // The track "On" brings back: the last one shown, else the one the file marks as its default, else the file's first, else the added one whose
+    // language is the likeliest. None without tracks.
     virtual std::optional<std::size_t> SubtitlesToShow() const = 0;
     // What the shown track says where the playing is, the earliest first.
     virtual std::vector<std::shared_ptr<const Subtitle>> Subtitles() const = 0;
@@ -91,7 +106,8 @@ public:
     virtual std::vector<Chapter> Chapters() const = 0;
     // The file's title tag; empty without one.
     virtual std::string Title() const = 0;
-    // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture.
+    // The picture's size as it is shown, its pixels' shape in it (a rotation the file asks for is not applied). Zero without a picture, and
+    // until the first one when only it says its size.
     virtual int DisplayWidth() const = 0;
     virtual int DisplayHeight() const = 0;
     // The file's length in seconds; 0 when it does not say.
@@ -107,6 +123,11 @@ public:
     virtual void SetRate(double rate) = 0;
     virtual double Rate() const = 0;
     virtual bool Ended() const = 0;
+    // For how many seconds the playing has stood still for the network to bring more; 0 when it does not.
+    virtual double Waiting() const = 0;
+    // Why the network brings no more, for the person; empty when it does. The film is then paused where it was, and playing it or a seek
+    // tries again.
+    virtual std::string Lost() const = 0;
     // Where the playing is, in seconds from the file's start.
     virtual double Position() const = 0;
     // The picture for now: the latest whose time has come. Null before the first one is decoded.

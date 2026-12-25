@@ -21,6 +21,9 @@ cmake --build --preset windows-release
 `%LOCALAPPDATA%\LumenBuild`. `LumenCheck <file>`, which stays there, looks at the player: pictures of it with no window, a script of clicks,
 times (`Source/Check.cpp` lists what it takes).
 
+`ctest --preset windows-release` runs the tests; those of the add-ons over the network need Node, and `-LE internet` leaves out what asks
+servers that are not the test's own. The key in `Tests/TestAddon` is of a certificate made to be refused: it protects nothing.
+
 On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.cmake`); on Linux it is the system's.
 
 ## State
@@ -29,6 +32,31 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   menu's recent ones; another film takes the place of the one playing. Space pauses and plays.
 - Without a film it shows those left in the middle, in one of three start screens chosen in Settings: Stage (the last one fills the
   window), Shelf (a grid) or Light (one at a time, in a room lit by its colours); the arrows, Return and the pointer choose.
+- The library (a button of the start screen, or the menu): films and shows from the folders chosen there, told apart by their names
+  (`Title (2019)`, `Title S01E02`), in shelves and grids laid out as the TV app's; a title's page plays it, goes on with it or starts it
+  again, and a show's holds its episodes, all seasons in one row. Settings forgets a folder.
+- Posters, backdrops, logos and what is told of a title come from the files beside it, named as Kodi and Jellyfin name them:
+  `Film-poster.jpg`, `Film-fanart.jpg`, `Film-clearlogo.png` and `Film.nfo`; in a folder of its own `poster.jpg`, `fanart.jpg`,
+  `clearlogo.png`, `movie.nfo` or `tvshow.nfo`; `Episode-thumb.jpg` and `Episode.nfo`. Without them the pictures are the film's own.
+- Photon, the add-ons (`Source/Photon`): servers that answer Stremio's protocol; none of their code runs here. Settings has them in the
+  person's order, each on or off, and adds one by its address, which is shown nowhere since it can hold a key. Cinemeta is there from the
+  start, off.
+  A title they list plays when one of them has a stream of it at an address: the likeliest are tried in order until one opens. The film is
+  read ahead of the playing, waits when the network is late, and pauses with the reason when it is lost; Play tries again. Torrents are not
+  played.
+  Versions, beside Play and over the cards of the episodes and of Continue Watching, lists every stream they have of it, by add-on, with its
+  sharpness, its size and what the add-on says of it, and the one last played before the others; the one chosen is the only one tried.
+  Such a film is taken up where it was left too, from the start screens, Continue Watching and its page: it is kept by its ids and not by its
+  address, the add-ons are asked again, and the same file is chosen when it is still there (its tracks come back then), else one of the same
+  group. A show goes on with the next episode that is out, in the version of the last one.
+  The subtitles they have for the film join its own in the subtitles menu, by language, those of the system's languages before the others, and in
+  a language the one made for a release like the one playing is first. One is fetched when it is chosen; it is shown again the next time, and the
+  next episode shows one in its language. The add-ons are sent what the stream says of its file (its name, size and hash), by which they find the
+  ones that fit.
+  What they list follows the folders' shelves in the library, and their answers and pictures are kept in `%LOCALAPPDATA%\Glassier\Lumen\Answers`.
+  Search (Ctrl+F in the library) looks through the folders by name and asks every add-on that can be searched for the words typed, once they
+  stand for a moment; it shows the first page each one gives.
+  While Cinemeta is on, it is sent the names of the films and shows in the folders, for the posters and stories their files lack.
 - Each film is taken up where it was left, with its sound track and subtitles; not at its start or its credits.
 - The graphics card decodes when it has the codec. On Windows the decoder works on the window's own Direct3D device: the card's
   video processor converts each picture into a surface Direct3D and Vulkan share, at no more than the size it is shown at, and

@@ -168,6 +168,7 @@ void TvControls::OpenItem(Control item, bool pressed) {
                              : item == AudioItem     ? C::TvAudioMenu(SoundTrackNames(*media_), media_->HeardSoundTrack(), ItemFrame(layout_.audioItem), track)
                              : item == SubtitlesItem ? C::TvSubtitlesMenu(SubtitleChoicesOf(*media_), ItemFrame(layout_.subtitlesItem), subtitles)
                                                      : C::TvSpeedMenu(media_->Rate(), rest, speed);
+    ArrangeLanguages(request.items, *media_);
     request.pressed = pressed;
     request.closed = [this] {
         if (host_ != nullptr) host_->RequestFrame();   // the item lets go though the film is paused

@@ -1,0 +1,94 @@
+#pragma once
+
+// What comes from the network, by FFmpeg's own http and https: an addon's answer read whole, and a film opened from an address.
+// The addresses come from addons, which are not trusted: only http and https are opened (FFmpeg by itself would open a file's path), and
+// certificates are verified, a playlist's segments' too (FFmpeg by itself takes any).
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stop_token>
+#include <string>
+
+struct AVDictionary;
+struct AVFormatContext;
+struct AVIOContext;
+struct AVPacket;
+
+namespace Lumen::Photon {
+
+enum class Fault {
+    None,
+    Cancelled,   // by the caller
+    TimedOut,
+    NotFound,    // 404
+    Refused,     // any other 4xx: a link that expired, headers that are missing
+    Server,      // 5xx
+    TooLarge,
+    Network,     // no connection, a connection lost, a certificate that is not valid
+    Unreadable,  // it arrived and is not a film FFmpeg reads
+};
+
+struct Failure {
+    Fault fault = Fault::None;
+    std::string text;
+    explicit operator bool() const { return fault != Fault::None; }
+};
+
+struct FetchLimits {
+    std::chrono::milliseconds time {15000};   // for all of it
+    std::size_t bytes = 16u << 20;
+};
+
+// The body at `address`; redirections are followed. Blocks: for a thread that can wait.
+Failure Fetch(const std::string& address, std::stop_token stop, std::string* body, const FetchLimits& limits = {});
+
+struct FilmAddress {
+    std::string url;
+    std::map<std::string, std::string> headers;   // Stream::requestHeaders
+};
+
+struct FilmLimits {
+    std::chrono::milliseconds open {30000};      // until the file's streams are known
+    std::chrono::milliseconds silence {10000};   // without a byte, before the connection is made again
+    int reconnectSeconds = 8;                    // the longest wait between tries
+    std::chrono::milliseconds read {30000};      // for one packet or one seek, with every try: some formats read again after a failure
+};
+
+// A film read from an address: what avformat_open_input and av_read_frame do for a file, with what the network adds.
+class RemoteFilm {
+public:
+    static std::unique_ptr<RemoteFilm> Open(const FilmAddress& film, std::stop_token stop, Failure* failure, const FilmLimits& limits = {});
+    ~RemoteFilm();
+    RemoteFilm(const RemoteFilm&) = delete;
+    RemoteFilm& operator=(const RemoteFilm&) = delete;
+
+    // For the decoders; reading and seeking go through this class.
+    AVFormatContext* Format() const { return format_; }
+
+    enum class Got { Packet, End, Interrupted, Failed };
+    // The next packet. End is the film's own end; a connection lost for good is Failed.
+    Got Read(AVPacket* packet, Failure* failure);
+    // To the key picture at or before `seconds` of the file's own time.
+    Failure Seek(double seconds);
+    // Any thread: a Read or Seek that waits for the network gives up now (Interrupted, Cancelled). Seek afterwards to read again.
+    void Interrupt() { interrupted_ = true; }
+
+private:
+    RemoteFilm() = default;
+    static int Stopped(void* self);
+    Failure Explain(int code) const;
+
+    AVFormatContext* format_ = nullptr;
+    std::stop_token stop_;
+    std::atomic<bool> interrupted_ {false};
+    std::optional<std::chrono::steady_clock::time_point> deadline_;
+    std::chrono::milliseconds patience_ {};
+    std::map<std::string, std::string> options_;
+    int (*open_)(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**) = nullptr;
+};
+
+} // namespace Lumen::Photon

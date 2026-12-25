@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     if (assets.empty()) return App::ReportFailure("Lumen", "Glassier's Assets were not found above the program, nor named by GLASSIER_ASSETS."), 2;
     const std::optional<std::filesystem::path> film = Lumen::FileArgument(argc, argv);
     std::string error;
-    const std::unique_ptr<Lumen::Player> player = film ? Lumen::Player::Open(*film, assets, true, &error) : Lumen::Player::Start(assets, true);
+    const std::unique_ptr<Lumen::Player> player = film ? Lumen::Player::Open({.file = *film}, assets, true, &error) : Lumen::Player::Start(assets, true);
     if (!player) return App::ReportFailure("Lumen", error), 1;
     if (film && !player->Film().AudioFailure().empty()) std::fprintf(stderr, "Lumen: the film plays silent: %s\n", player->Film().AudioFailure().c_str());
     const int code = player->Run({}, player->Content(), &error);

@@ -1,6 +1,7 @@
 #include "Start/StartScreen.h"
 
 #include "Controls/Ramp.h"
+#include "Photon/Kept.h"
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/ActionButton.h>
@@ -20,6 +21,7 @@ using namespace Glassier;
 
 struct StartFilm {
     Seen seen;
+    std::string key;   // Seen::Key
     std::string smallKey, largeKey;
     std::shared_ptr<const Still> small, large;
     bool operator==(const StartFilm&) const = default;
@@ -33,8 +35,10 @@ struct StartModel {
     Size body;
     double top = 0.0;        // the title bar's height
     std::shared_ptr<Components::ScrollModel> scroll = std::make_shared<Components::ScrollModel>();
-    std::function<void(std::size_t)> open, select;
-    std::function<void()> choose;
+    std::string opening, refused, why;   // the add-on's film being opened, by its key, and the one that did not with the reason
+    // By their keys: a film's place changes when another goes.
+    std::function<void(const std::string&)> open, select;
+    std::function<void()> choose, library, giveUp;
     std::function<void()> changed;   // the view's: described again
 };
 
@@ -91,7 +95,7 @@ Element ProgressLine(double played) {
 
 // Lumen's own button: white with black content, as its selection.
 struct WhiteButton {
-    std::string title, symbol;
+    std::string id, title, symbol;
     std::function<void()> action;
     State<bool> pressed = false;
     Element body() const {
@@ -103,17 +107,23 @@ struct WhiteButton {
             .Background(C::Shape(C::ShapeKind::Capsule, White(*pressed ? 0.75 : 1.0)))
             .Overlay(C::TapArea(action, [pressed = pressed](bool down) { pressed.Set(down); }));
     }
-    bool operator==(const WhiteButton& other) const { return title == other.title && symbol == other.symbol; }
+    bool operator==(const WhiteButton& other) const { return id == other.id && title == other.title && symbol == other.symbol; }
 };
 
 Element OpenButton(const StartModel& model) {
     return C::ActionButton("Open\xE2\x80\xA6", "folder", model.choose).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
 }
 
+Element LibraryButton(const StartModel& model) {
+    return C::ActionButton("Library", "books.vertical", model.library).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
+}
+
 Element Buttons(const StartModel& model) {
-    const std::size_t selected = model.selected;
-    const bool begun = ResumeAt(model.films[selected].seen) > 0.0;
-    return HStack({.spacing = 12.0}, WhiteButton{begun ? "Continue" : "Play", "play.fill", [open = model.open, selected] { open(selected); }}, OpenButton(model));
+    const StartFilm& film = model.films[model.selected];
+    const bool begun = ResumeAt(film.seen) > 0.0, opening = model.opening == film.key;
+    WhiteButton play{film.key, begun ? "Continue" : "Play", "play.fill", [open = model.open, key = film.key] { open(key); }};
+    if (opening) play.title = "Opening\xE2\x80\xA6", play.symbol = "xmark", play.action = model.giveUp;
+    return HStack({.spacing = 12.0}, std::move(play), OpenButton(model), LibraryButton(model));
 }
 
 // A film's card: its picture, how much was played, a white edge while the pointer is on it or it is the one chosen.
@@ -153,12 +163,14 @@ std::shared_ptr<const Image> Scrim() {
     return made;
 }
 
-Element Titles(const StartFilm& film, Runtime::HorizontalAlignment alignment, double size, double bar) {
+Element Titles(const StartModel& model, Runtime::HorizontalAlignment alignment, double size, double bar) {
+    const StartFilm& film = model.films[model.selected];
     std::vector<Element> lines{Line(film.seen.title, size, 1.0, true)};
     if (const std::string time = TimeText(film.seen); !time.empty()) lines.push_back(Line(time, 15.0, 0.75));
     if (const double played = PartPlayed(film.seen); played > 0.0) lines.push_back(ProgressLine(played).Frame(bar, std::nullopt).Padding(Runtime::EdgeInsets{6.0, 0.0, 0.0, 0.0}));
+    if (model.refused == film.key) lines.push_back(Line(model.why, 13.0, 0.75));
     // Another film's words are other words: they do not grow out of the last one's.
-    return VStack({alignment, 6.0}, std::move(lines)).Id("words " + film.seen.path);
+    return VStack({alignment, 6.0}, std::move(lines)).Id("words " + film.key);
 }
 
 Element StageBody(const StartModel& model) {
@@ -171,18 +183,18 @@ Element StageBody(const StartModel& model) {
                              .Frame(model.body.width, model.body.height)
                              .Clipped()
                              .Opacity(i == model.selected ? 1.0 : 0.0)
-                             .Id("scene " + model.films[i].seen.path));
+                             .Id("scene " + model.films[i].key));
     layers.push_back(Shown(Scrim(), "scrim"));
-    std::vector<Element> foot{VStack({Leading, 22.0}, Titles(model.films[model.selected], Leading, 44.0, 320.0), Buttons(model)).LayoutPriority(1.0)};
+    std::vector<Element> foot{VStack({Leading, 22.0}, Titles(model, Leading, 44.0, 320.0), Buttons(model)).LayoutPriority(1.0)};
     // The others that fit beside the words, as they were played.
     const auto room = static_cast<std::size_t>(std::clamp((model.body.width - 2.0 * kMargin - kWords + kGap) / (kThumb + kGap), 0.0, 4.0));
     std::vector<Element> others;
     for (std::size_t i = 0; i < shown && others.size() < room; ++i) {
         if (i == model.selected) continue;
         const StartFilm& film = model.films[i];
-        others.push_back(VStack({Leading, 8.0}, Card{film, 12.0, false, [open = model.open, i] { open(i); }}, Line(film.seen.title, 13.0, 0.95, false, true))
+        others.push_back(VStack({Leading, 8.0}, Card{film, 12.0, false, [open = model.open, key = film.key] { open(key); }}, Line(film.seen.title, 13.0, 0.95, false, true))
                              .Frame(kThumb, std::nullopt, {Leading, Center})
-                             .Id("other " + film.seen.path));
+                             .Id("other " + film.key));
     }
     if (!others.empty()) foot.push_back(Spacer(24.0)), foot.push_back(HStack({Bottom, kGap}, std::move(others)));
     layers.push_back(HStack({Bottom, 0.0}, std::move(foot)).Padding(Runtime::EdgeInsets{0.0, kMargin, kMargin, kMargin}));
@@ -193,9 +205,9 @@ Element ShelfBody(const StartModel& model) {
     std::vector<Element> cells;
     for (std::size_t i = 0; i < model.films.size(); ++i) {
         const StartFilm& film = model.films[i];
-        std::vector<Element> lines{Card{film, 14.0, model.keyboard && i == model.selected, [open = model.open, i] { open(i); }},
-                                   Line(film.seen.title, 15.0, 1.0, false, true).Padding(Runtime::EdgeInsets{6.0, 0.0, 0.0, 0.0}), Line(TimeText(film.seen), 13.0, 0.6)};
-        cells.push_back(VStack({Leading, 4.0}, std::move(lines)).Id("film " + film.seen.path));
+        std::vector<Element> lines{Card{film, 14.0, model.keyboard && i == model.selected, [open = model.open, key = film.key] { open(key); }},
+                                   Line(film.seen.title, 15.0, 1.0, false, true).Padding(Runtime::EdgeInsets{6.0, 0.0, 0.0, 0.0}), Line(model.opening == film.key ? "Opening\xE2\x80\xA6" : model.refused == film.key ? model.why : TimeText(film.seen), 13.0, 0.6)};
+        cells.push_back(VStack({Leading, 4.0}, std::move(lines)).Id("film " + film.key));
     }
     Runtime::GridItem column = Runtime::GridItem::Adaptive(kShelfCard);
     column.spacing = kShelfGap;
@@ -207,7 +219,7 @@ Element ShelfBody(const StartModel& model) {
     scrolls.margins = {4.0, kMargin, kMargin, kMargin}, scrolls.model = model.scroll;
     return ZStack({}, {Filled({0.07f, 0.07f, 0.075f, 1.0f}),
                        VStack({Leading, 20.0},
-                              HStack({}, Line("Continue Watching", 28.0, 1.0, true).LayoutPriority(1.0), Spacer(), OpenButton(model).LayoutPriority(2.0)).Padding(Runtime::EdgeInsets{model.top + 16.0, kMargin, 0.0, kMargin}),
+                              HStack({}, Line("Continue Watching", 28.0, 1.0, true).LayoutPriority(1.0), Spacer(), HStack({.spacing = 12.0}, LibraryButton(model), OpenButton(model)).LayoutPriority(2.0)).Padding(Runtime::EdgeInsets{model.top + 16.0, kMargin, 0.0, kMargin}),
                               C::ScrollContainer{scrolls, Runtime::LazyVGrid(std::move(grid), std::move(sections))})})
         .Frame(model.body.width, model.body.height);
 }
@@ -220,7 +232,7 @@ Element LightBody(const StartModel& model) {
     std::vector<Element> layers{Filled(kBlack)};
     for (std::size_t i = 0; i < shown; ++i)
         if (const StartFilm& film = model.films[i]; film.large && film.large->glow)
-            layers.push_back(Shown(film.large->glow, "glow " + film.largeKey).Opacity(i == model.selected ? 1.0 : 0.0).Id("glow " + film.seen.path));
+            layers.push_back(Shown(film.large->glow, "glow " + film.largeKey).Opacity(i == model.selected ? 1.0 : 0.0).Id("glow " + film.key));
     std::vector<std::size_t> order(shown);
     for (std::size_t i = 0; i < shown; ++i) order[i] = i;
     const auto away = [&](std::size_t i) { return static_cast<double>(i) - static_cast<double>(model.selected); };
@@ -229,17 +241,17 @@ Element LightBody(const StartModel& model) {
     for (const std::size_t i : order) {
         const double d = away(i), k = std::clamp(d, -1.0, 1.0);
         const double w = d == 0.0 ? width : side;
-        const auto action = [open = model.open, select = model.select, i, here = d == 0.0] { here ? open(i) : select(i); };
+        const auto action = [open = model.open, select = model.select, key = model.films[i].key, here = d == 0.0] { here ? open(key) : select(key); };
         cards.push_back(FilmPicture(model.films[i], true, 18.0)
                             .Overlay(Filled(kBlack, 18.0).Opacity(d == 0.0 ? 0.0 : 0.55))
                             .Overlay(C::TapArea(action))
                             .Frame(w, w / kRatio)
                             .Offset(k * (width * 0.5 + kApart + side * 0.5) + (d - k) * side, 0.0)
                             .Opacity(std::abs(d) <= 1.0 ? 1.0 : 0.0)
-                            .Id("card " + model.films[i].seen.path));
+                            .Id("card " + model.films[i].key));
     }
     layers.push_back(VStack({Center, 26.0}, ZStack({}, std::move(cards)).Frame(model.body.width, width / kRatio),
-                            VStack({Center, 24.0}, Titles(model.films[model.selected], Center, 32.0, 240.0).Padding(Runtime::EdgeInsets{0.0, kMargin, 0.0, kMargin}), Buttons(model)))
+                            VStack({Center, 24.0}, Titles(model, Center, 32.0, 240.0).Padding(Runtime::EdgeInsets{0.0, kMargin, 0.0, kMargin}), Buttons(model)))
                          .Padding(Runtime::EdgeInsets{model.top, 0.0, 0.0, 0.0})
                          .Id("front"));   // the lights before it come and go
     return ZStack({}, std::move(layers)).Frame(model.body.width, model.body.height);
@@ -247,7 +259,7 @@ Element LightBody(const StartModel& model) {
 
 Element EmptyBody(const StartModel& model) {
     return ZStack({}, {Filled(kBlack), VStack({Center, 24.0}, VStack({Center, 8.0}, Line("Lumen", 44.0, 1.0, true), Line("Open a film, or drop one here.", 15.0, 0.7)),
-                                              WhiteButton{"Open\xE2\x80\xA6", "folder", model.choose})})
+                                              HStack({.spacing = 12.0}, WhiteButton{"open", "Open\xE2\x80\xA6", "folder", model.choose}, LibraryButton(model)))})
         .Frame(model.body.width, model.body.height);
 }
 
@@ -271,12 +283,11 @@ struct StartView {
 } // namespace
 
 StartScreen::StartScreen(std::filesystem::path assets, Actions actions)
-    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<StartModel>()), stills_(std::make_unique<Stills>(actions_.redraw)) {
-    model_->open = [this](std::size_t index) {
-        if (index < model_->films.size()) actions_.open(PathOf(model_->films[index].seen.path));
-    };
-    model_->select = [this](std::size_t index) { Select(index); };
-    model_->choose = actions_.choose;
+    : assets_(std::move(assets)), actions_(std::move(actions)), model_(std::make_shared<StartModel>()), stills_(std::make_unique<Stills>(actions_.redraw)), fetched_(std::make_unique<Stills>(actions_.redraw)) {
+    model_->open = [this](const std::string& key) { Open(key); };
+    model_->select = [this](const std::string& key) { Select(static_cast<std::size_t>(std::ranges::find(model_->films, key, &StartFilm::key) - model_->films.begin())); };
+    model_->giveUp = [this] { GiveUp(); };
+    model_->choose = actions_.choose, model_->library = actions_.library;
     view_ = std::make_unique<Components::HostingView>(StartView{model_});
 }
 
@@ -284,9 +295,39 @@ StartScreen::~StartScreen() = default;
 
 void StartScreen::Show(std::vector<Seen> films) {
     model_->films.clear();
-    for (Seen& film : films) model_->films.push_back({std::move(film), {}, {}, {}, {}});
+    for (Seen& film : films) {
+        std::string key = film.Key();
+        model_->films.push_back({std::move(film), std::move(key), {}, {}, {}, {}});
+    }
     model_->selected = 0, model_->keyboard = false;
     model_->scroll->SetOffset(0.0);
+    Changed();
+}
+
+void StartScreen::Open(const std::string& key) {
+    const auto film = std::ranges::find(model_->films, key, &StartFilm::key);
+    if (film == model_->films.end() || model_->opening == key) return;
+    if (film->seen.from) {
+        // It may take a while: it is the one shown meanwhile, and says so.
+        model_->opening = key, model_->refused.clear();
+        Select(static_cast<std::size_t>(film - model_->films.begin()));
+        Changed();
+    }
+    actions_.open(film->seen);
+    actions_.redraw();
+}
+
+void StartScreen::Refused(std::string why) {
+    const std::string which = std::exchange(model_->opening, {});
+    if (which.empty()) return;
+    if (!why.empty()) model_->refused = which, model_->why = std::move(why);
+    Changed();
+}
+
+void StartScreen::GiveUp() {
+    model_->refused.clear();
+    if (std::exchange(model_->opening, {}).empty()) return;
+    actions_.giveUp();
     Changed();
 }
 
@@ -317,37 +358,46 @@ void StartScreen::AskStills(Size body, double scale) {
     for (std::size_t i = 0; i < model_->films.size(); ++i) {
         StartFilm& film = model_->films[i];
         const double at = ResumeAt(film.seen) > 0.0 ? film.seen.position : film.seen.duration * kUnplayed;
+        // An add-on's film has the picture it is told with, whatever its place in it.
+        const Photon::Film* const from = film.seen.from ? &*film.seen.from : nullptr;
+        const std::string art = from == nullptr ? std::string() : !from->backdrop.empty() ? from->backdrop : !from->still.empty() ? from->still : from->poster;
+        if (from != nullptr && art.empty()) {
+            if (!film.small) film.small = std::make_shared<const Still>(), changed = true;
+            continue;
+        }
+        Stills& stills = from != nullptr ? *fetched_ : *stills_;
         const auto request = [&](int across, bool glow) {
-            return StillRequest{std::to_string(across) + (glow ? "g " : " ") + std::to_string(at) + " " + film.seen.path, PathOf(film.seen.path), at, across, across * 9 / 16, glow};
+            if (from != nullptr) return StillRequest{std::to_string(across) + (glow ? "g " : " ") + art, {}, 0.0, across, across * 9 / 16, glow, 0.0, [art](std::stop_token stop) { return Photon::FetchPicture(art, std::move(stop)); }};
+            return StillRequest{std::to_string(across) + (glow ? "g " : " ") + std::to_string(at) + " " + film.seen.path, PathOf(film.seen.path), at, across, across * 9 / 16, glow, 0.0};
         };
         if (film.smallKey.empty()) {
             StillRequest small = request(kSmall, false);
             film.smallKey = small.key;
-            stills_->Ask(std::move(small));
+            stills.Ask(std::move(small));
         }
-        if (!film.small && (film.small = stills_->Find(film.smallKey))) changed = true;
+        if (!film.small && (film.small = stills.Find(film.smallKey))) changed = true;
         if (i == model_->selected && model_->layout != StartLayout::Shelf) {
             StillRequest large = request(width, model_->layout == StartLayout::Light);
             if (film.largeKey != large.key) {
                 film.largeKey = large.key, film.large.reset();
                 std::erase(large_, large.key);
                 large_.push_back(large.key);
-                stills_->Ask(std::move(large), true);
+                stills.Ask(std::move(large), true);
             }
         }
-        if (!film.large && !film.largeKey.empty() && (film.large = stills_->Find(film.largeKey))) changed = true;
+        if (!film.large && !film.largeKey.empty() && (film.large = stills.Find(film.largeKey))) changed = true;
     }
     // The chosen film's and the one's before it are kept large, no more.
     while (large_.size() > 2) {
         for (StartFilm& film : model_->films)
             if (film.largeKey == large_.front()) film.largeKey.clear(), film.large.reset(), changed = true;
-        stills_->Forget(large_.front());
+        stills_->Forget(large_.front()), fetched_->Forget(large_.front());
         large_.erase(large_.begin());
     }
     // A film whose file is gone is not shown; the library keeps it, for a disk that comes back.
     const std::size_t before = model_->films.size();
     for (std::size_t i = model_->films.size(); i-- > 0;)
-        if (model_->films[i].small && model_->films[i].small->missing) {
+        if (!model_->films[i].seen.from && model_->films[i].small && model_->films[i].small->missing) {
             model_->films.erase(model_->films.begin() + static_cast<std::ptrdiff_t>(i));
             if (i < model_->selected) --model_->selected;
         }
@@ -386,7 +436,8 @@ bool StartScreen::Key(Runtime::Key key, Runtime::KeyPhase phase) {
     const std::size_t count = shelf ? model_->films.size() : std::min(model_->films.size(), kRoom);
     const std::size_t columns = shelf ? ShelfColumns(model_->body.width - 2.0 * kMargin) : 1;
     std::size_t to = model_->selected;
-    if (key == Runtime::Key::Return || key == Runtime::Key::Space) return model_->open(model_->selected), true;
+    if (key == Runtime::Key::Return || key == Runtime::Key::Space) return Open(std::string(model_->films[model_->selected].key)), true;
+    if (key == Runtime::Key::Escape && !model_->opening.empty()) return GiveUp(), true;
     if (key == Runtime::Key::Left) to = to > 0 ? to - 1 : to;
     else if (key == Runtime::Key::Right) to = std::min(to + 1, count - 1);
     else if (key == Runtime::Key::Up && shelf) to = to >= columns ? to - columns : to;
@@ -405,7 +456,7 @@ bool StartScreen::Key(Runtime::Key key, Runtime::KeyPhase phase) {
 // The shelf scrolled as little as shows the whole of the film chosen.
 void StartScreen::Reveal() {
     const std::map<std::string, Rect> frames = view_->Frames();
-    const auto chosen = frames.find("film " + model_->films[model_->selected].seen.path), first = frames.find("film " + model_->films.front().seen.path);
+    const auto chosen = frames.find("film " + model_->films[model_->selected].key), first = frames.find("film " + model_->films.front().key);
     if (chosen == frames.end() || first == frames.end()) return;
     const double top = chosen->second.y - first->second.y, bottom = chosen->second.y + chosen->second.height + kMargin - model_->body.height;
     model_->scroll->SetOffset(std::clamp(model_->scroll->Offset(), std::min(bottom, top), top));

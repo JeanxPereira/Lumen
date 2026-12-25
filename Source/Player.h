@@ -4,6 +4,10 @@
 // the same window; the library keeps where each was left. Without a film it shows the start screen (Start/StartScreen.h).
 #include "Controls/Menus.h"
 #include "Library.h"
+#include "Photon/AddOns.h"
+#include "Catalogue/CatalogueScreen.h"
+#include "NetworkNote.h"
+#include "Photon/FindStreams.h"
 #include "Showing.h"
 #include "Start/StartScreen.h"
 
@@ -20,7 +24,9 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -34,7 +40,7 @@ std::optional<std::filesystem::path> ChooseFilm();
 class Player {
 public:
     // Null and *error when the film cannot be opened. `remembers`: the library is read and written.
-    static std::unique_ptr<Player> Open(const std::filesystem::path& film, const std::filesystem::path& assets, bool remembers, std::string* error);
+    static std::unique_ptr<Player> Open(const Place& film, const std::filesystem::path& assets, bool remembers, std::string* error);
     // Without a film: the start screen.
     static std::unique_ptr<Player> Start(const std::filesystem::path& assets, bool remembers);
     ~Player();
@@ -50,8 +56,15 @@ public:
     // Another film in this one's place, opened on a thread of its own while this one goes on; the last asked for wins. A file that is no
     // film is told to the person, and this one stays. Any thread.
     void Change(const std::filesystem::path& film);
+    // The same for a film an add-on lists: the add-ons are asked where it is. `told`: the catalogue or the start screen says why when it does
+    // not open, else a dialog does.
+    void Change(Photon::Wanted film, bool told = true);
+    // What is being opened is no longer wanted.
+    void GiveUp();
     // The film put away and the start screen shown, at the next frame.
     void Leave();
+    // The catalogue or the start screen, where no film is.
+    void Browse(bool catalogue);
     // The film's place and tracks kept now.
     void Remember();
 
@@ -59,6 +72,7 @@ public:
     Media& Film() { return *showing_->media; }
     Glassier::App::Stage& Theme() { return *stage_; }
     Glassier::App::SettingsWindow& Settings() { return *settings_; }
+    Photon::AddOns& AddOns() { return *addOns_; }
     Glassier::Platform::WindowHost* Host() const { return host_; }
     AvControls& Av() { return showing_->av; }
     TvControls& Tv() { return showing_->tv; }
@@ -74,11 +88,19 @@ private:
     Player(std::filesystem::path assets, bool remembers);
     Style& Controls() { return *tvStyle_ ? static_cast<Style&>(showing_->tv) : showing_->av; }
     // A film with the window it is in, taken up where it was left.
-    std::unique_ptr<Showing> Make(std::shared_ptr<Media> media, const std::filesystem::path& film);
+    std::unique_ptr<Showing> Make(std::shared_ptr<Media> media, Place film);
     static void OpenNext(const std::shared_ptr<Inbox>& inbox, const std::filesystem::path& film);
+    // `open` is called on the thread and gives the film with its place, or why not; `told`: what is shown without a film is told that, else a dialog says it.
+    using Opens = std::function<std::shared_ptr<Media>(std::stop_token stop, Place* place, std::string* why)>;
+    static void OpenNext(const std::shared_ptr<Inbox>& inbox, Opens open, bool told);
     // The film that waits, if one does, or the start screen, in the place of what is under `parent`.
     void TakeNext(Glassier::Render::Layer& parent);
     void Choose();
+    void ChooseFolder();
+    // The person's folders changed, from any thread.
+    void ReadFolders();
+    // The films played given to what is shown without one.
+    void ShowFilms();
     std::vector<Glassier::Components::MenuItem> RecentItems();
     bool Draw(Glassier::Platform::WindowRenderer& renderer, Glassier::Render::Layer& parent, Glassier::Size body, double scale, std::string* error);
     bool DrawFilm(const Stage& stage, std::vector<Glassier::Render::Layer*>& order, std::string* error);
@@ -103,7 +125,9 @@ private:
     std::shared_ptr<Inbox> inbox_;
     Glassier::Render::Layer black_;
     std::shared_ptr<Menus> menus_;
+    std::unique_ptr<Photon::AddOns> addOns_;
     std::unique_ptr<Showing> showing_;            // null: the start screen; the window's thread changes it, under mutex_ for the pacing one
+    NetworkNote note_;                            // over a film from the network
     std::unique_ptr<Glassier::Components::ControlLayers> drop_;
     double volume_ = 1.0;                         // what the next film takes from the last
     bool muted_ = false;
@@ -115,7 +139,9 @@ private:
     Glassier::Platform::PressPhases phases_;
     mutable std::mutex mutex_;
     Glassier::Platform::WindowHost* host_ = nullptr;
-    StartScreen start_;                           // last: its thread asks for frames
+    bool browsing_ = false;                       // without a film: the catalogue, not the start screen
+    StartScreen start_;                           // last, both: their threads ask for frames
+    CatalogueScreen catalogue_;
 };
 
 } // namespace Lumen

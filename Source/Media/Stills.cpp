@@ -21,6 +21,7 @@ Stills::~Stills() {
         const std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
     }
+    fetching_.request_stop();
     wanted_.notify_all();
     thread_.join();
 }
@@ -58,10 +59,14 @@ void Stills::Run() {
             waiting_.pop_front();
         }
         auto still = std::make_shared<Still>();
+        if (request.fetch) request.file = request.fetch(fetching_.get_token());
         std::error_code failed;
         still->missing = !std::filesystem::exists(request.file, failed);
         if (!still->missing)
-            if (const std::unique_ptr<StillReader> reader = StillReader::Open(request.file, stop_)) still->picture = reader->Take(request.seconds, request.width, request.height);
+            if (const std::unique_ptr<StillReader> reader = StillReader::Open(request.file, stop_)) {
+                still->duration = reader->Duration(), still->facts = reader->Facts();
+                still->picture = reader->Take(request.part > 0.0 ? still->duration * request.part : request.seconds, request.width, request.height, request.fit);
+            }
         if (stop_) return;
         if (request.glow && still->picture) still->glow = std::make_shared<const Image>(GlowOf(*still->picture));
         {

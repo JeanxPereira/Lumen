@@ -159,6 +159,7 @@ void AvControls::OpenMenu(Control button, bool pressed) {
     C::MenuRequest request = button == Speed
                                  ? C::PlayerSpeedMenu(media_->Rate(), layout_.speed, [media = media_](double rate) { media->SetRate(rate); })
                                  : C::PlayerSubtitlesMenu(SubtitleChoicesOf(*media_), layout_.subtitles, [media = media_](std::optional<std::size_t> track) { media->SetSubtitles(track); });
+    ArrangeLanguages(request.items, *media_);
     request.pressed = pressed;
     if (pressed) {
         pressed_[button].To(1.0, Now());
