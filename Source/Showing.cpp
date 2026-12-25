@@ -42,13 +42,23 @@ Size Showing::Body() const {
 }
 
 Seen Showing::Now() const {
-    if (place.film) return {{}, place.film->Words(), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false, place.film};
+    if (place.film) {
+        Seen now{{}, place.film->Words(), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false, place.film};
+        if (added) now.added = added->Chosen();
+        // The place of an add-on's among the tracks is another the next time.
+        if (const std::vector<SubtitleTrack> tracks = media->SubtitleTracks(); now.subtitles && *now.subtitles < tracks.size() && tracks[*now.subtitles].added) now.subtitles.reset();
+        return now;
+    }
     return {PathText(place.file), NameOf(*media, place.file), media->Position(), media->Duration(), media->HeardSoundTrack(), media->ShownSubtitles(), false};
 }
 
 void Showing::TakeUp(const Seen& seen) {
     if (!seen.from || (place.film && !place.film->file.empty() && place.film->file == seen.from->file)) media->SetSoundTrack(seen.sound), media->SetSubtitles(seen.subtitles);
     if (const double at = ResumeAt(seen); at > 0.0) media->Seek(at);
+}
+
+void Showing::AskSubtitles(std::vector<Photon::Addon> addOns, std::optional<ChosenSubtitles> wish) {
+    if (place.film) added = std::make_unique<AddOnSubtitles>(*media, std::move(addOns), *place.film, place.stream, std::move(wish));
 }
 
 void Showing::Release() { av.Release(), tv.Release(), captions.Release(), video.Release(); }

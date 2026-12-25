@@ -60,6 +60,13 @@ struct Chapter {
     double start = 0.0;
 };
 
+// Subtitles that are not the file's: what is told of them, and how they are read once they are chosen, on a thread of its own; none when they
+// cannot be.
+struct AddedSubtitles {
+    SubtitleTrack track;
+    std::function<std::optional<SubtitleCues>(std::stop_token)> read;
+};
+
 class Media {
 public:
     // Null and *error when the film cannot be opened or has neither picture nor sound that FFmpeg decodes. An address may take long: `stop`
@@ -82,11 +89,16 @@ public:
     virtual std::vector<SoundTrack> SoundTracks() const = 0;
     virtual std::size_t HeardSoundTrack() const = 0;
     virtual void SetSoundTrack(std::size_t index) = 0;
-    // The film's subtitle tracks: the files beside it first, then the file's own. The one shown (none: off), and another chosen.
+    // The film's subtitle tracks: the files beside it first, then the file's own, then the ones added. The one shown (none: off), and another chosen.
     virtual std::vector<SubtitleTrack> SubtitleTracks() const = 0;
     virtual std::optional<std::size_t> ShownSubtitles() const = 0;
     virtual void SetSubtitles(std::optional<std::size_t> index) = 0;
-    // The track "On" brings back: the last one shown, else the one the file marks as its default, else the first. None without tracks.
+    // More tracks, after those there are, whose places stay. Any thread.
+    virtual void AddSubtitles(std::vector<AddedSubtitles> more) = 0;
+    // Another number when a track was added, or read: what is shown may be another though the film is paused.
+    virtual std::size_t SubtitlesRevision() const = 0;
+    // The track "On" brings back: the last one shown, else the one the file marks as its default, else the file's first, else the added one whose
+    // language is the likeliest. None without tracks.
     virtual std::optional<std::size_t> SubtitlesToShow() const = 0;
     // What the shown track says where the playing is, the earliest first.
     virtual std::vector<std::shared_ptr<const Subtitle>> Subtitles() const = 0;

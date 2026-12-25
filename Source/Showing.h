@@ -1,6 +1,7 @@
 #pragma once
 
 // A film in the player's window: the file playing, its picture, its subtitles and both styles of controls over it.
+#include "AddOnSubtitles.h"
 #include "Captions.h"
 #include "Controls/AvControls.h"
 #include "Controls/Menus.h"
@@ -14,6 +15,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace Lumen {
 
@@ -29,6 +32,8 @@ struct Showing {
     // The film as the library keeps it now, and taken up as it was left; its tracks too, when it is the same file.
     Seen Now() const;
     void TakeUp(const Seen& seen);
+    // The add-ons asked for its subtitles; `wish`: those it is to show.
+    void AskSubtitles(std::vector<Photon::Addon> addOns, std::optional<ChosenSubtitles> wish);
     void Release();
 
     std::shared_ptr<Media> media;
@@ -38,6 +43,7 @@ struct Showing {
     Captions captions;
     AvControls av;
     TvControls tv;
+    std::unique_ptr<AddOnSubtitles> added;   // null: no one is asked
 };
 
 // What a film is called: its title tag, else its file's name.

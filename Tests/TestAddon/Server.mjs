@@ -45,7 +45,7 @@ function versions(origin) {
     const at = (name, title, hints = {}, path = 'clip.mp4') => ({ name, title, url: `${origin}/media/${path}`, behaviorHints: hints });
     return [
         at('[RD+] Finder\n4k DV | HDR', 'Many.Versions.2024.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.7.1.Atmos-GROUP\n\u{1F464} 89 \u{1F4BE} 70.1 GB \u2699\uFE0F Tracker\nMulti Audio / \u{1F1EC}\u{1F1E7} / \u{1F1E7}\u{1F1F7}', { filename: 'many-remux.mkv', bingeGroup: 'finder|4k|remux' }),
-        at('[RD+] Finder\n1080p', 'Many.Versions.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\n\u{1F464} 1 \u{1F4BE} 8.42 GB', { filename: 'clip.mp4', bingeGroup: 'finder|1080p' }),
+        at('[RD+] Finder\n1080p', 'Many.Versions.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv\n\u{1F464} 1 \u{1F4BE} 8.42 GB', { filename: 'Many.Versions.2024.1080p.WEB-DL.DDP5.1.H.264-GROUP.mkv', bingeGroup: 'finder|1080p' }),
         at('\u{1D5D9}\u{1D5DB}\u{1D5D7} \u26A1', '\u{1F4C1} Many Versions (2024) 1080p BluRay x265 10bit\n\u{1F4E6} 2.1 GB / 14 GB', {}, 'gone.mp4'),
         at('720p', '', { filename: 'Many.Versions.2024.720p.HDTV.x264.mkv', videoSize: 943718400 }),
         at('CDN', ''),
@@ -70,6 +70,12 @@ function answer(origin, resource, type, id, extra) {
         if (id === clip.id) return { streams: [...streams, clipOf('guarded', 'guarded.mp4', { notWebReady: true, proxyHeaders: { request: { 'X-Lumen-Key': 'open', Referer: 'https://example.org/' } } })] };
         if (id === many.id) return { streams: versions(origin) };
         return { streams: id.startsWith('lumen:show:') ? streams : [] };
+    }
+    if (resource === 'subtitles' && id === many.id) {
+        // As OpenSubtitles' addon lists them: a language is there many times, by codes of its own.
+        const one = (language, file, i) => ({ id: `${language}-${i}`, lang: language, url: `${origin}/media/${file}?${language}${i}`, ...(language === 'pob' && { subtitleFileName: `Many.Versions.2024.${['720p.HDTV.x264', '2160p.UHD.BluRay.REMUX.HEVC.TrueHD.7.1.Atmos', '1080p.WEB-DL.H.264'][i % 3]}-GROUP.srt` }) });
+        const languages = ['ara', 'eng', 'pob', 'fre', 'ger', 'pob', 'por', 'eng', 'spl', 'ita', 'jpn', 'pob', 'zht', 'xyz'];
+        return { subtitles: [...languages.map((language, i) => one(language, language === 'pob' ? 'latin.srt' : 'clip.srt', i)), one('dut', 'page.srt', 0), one('dut', 'gone.srt', 1), one('dut', 'local.m3u8', 2)] };
     }
     if (resource === 'subtitles') return { subtitles: [{ id: 'en', lang: 'eng', url: `${origin}/media/clip.srt` }] };
     if (resource === 'player') return {};
@@ -128,6 +134,9 @@ function media(request, response, name, count, securePort, folder) {
         'expired.mp4': () => response.writeHead(403).end(),
         'gone.mp4': () => response.writeHead(404).end(),
         'page.mp4': () => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><title>Sign in</title>'.repeat(50)),
+        // Subtitles in Windows' Latin letters.
+        'latin.srt': () => response.writeHead(200).end(Buffer.from('1\r\n00:00:01,000 --> 00:00:29,000\r\nLegenda em portugu\xEAs: a\xE7\xE3o\r\n', 'latin1')),
+        'page.srt': () => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!DOCTYPE html><title>Sign in</title>'.repeat(50)),
         'silent.mp4': () => {},
         'guarded.mp4': () => (request.headers['x-lumen-key'] === 'open' && request.headers.referer === 'https://example.org/' ? file('clip.mp4') : response.writeHead(403).end()),
         'dropping.mp4': () => file('clip.mp4', { drop: 700_000 }),                  // each connection is cut, the next goes on

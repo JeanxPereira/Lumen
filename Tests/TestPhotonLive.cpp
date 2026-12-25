@@ -1,5 +1,6 @@
 // Against addons and films on the internet: Stremio's own, and Big Buck Bunny.
 #include "Photon/Client.h"
+#include "Photon/FindSubtitles.h"
 
 extern "C" {
 #include <libavcodec/packet.h>
@@ -10,6 +11,7 @@ extern "C" {
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,12 +46,12 @@ TEST_CASE("live: OpenSubtitles, for a film") {
     Addon addon;
     REQUIRE_FALSE(Install("https://opensubtitles-v3.strem.io/manifest.json", {}, &addon));
     std::vector<Subtitles> subtitles;
-    AskSubtitles({addon}, {"subtitles", "movie", "tt1254207", {}}, {}, [&](SubtitlesAnswer answer) { subtitles = std::move(answer.subtitles); });
+    FindSubtitles({addon}, {"movie", "tt0111161", "tt0111161"}, {}, {}, [&](std::vector<Subtitles> found) { subtitles = std::move(found); });
     REQUIRE_FALSE(subtitles.empty());
-    std::string text;
-    const Failure failure = Fetch(subtitles[0].url, {}, &text);
-    REQUIRE_MESSAGE(!failure, failure.text);
-    CHECK(text.contains("-->"));
+    CHECK_FALSE(subtitles[0].release.empty());
+    const std::optional<Lumen::SubtitleCues> cues = ReadSubtitles(subtitles[0], {});
+    REQUIRE(cues.has_value());
+    CHECK(cues->Count() > 500);
 }
 
 TEST_CASE("live: the catalog of addons") {

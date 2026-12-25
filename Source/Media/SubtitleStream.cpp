@@ -10,6 +10,8 @@ extern "C" {
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -131,16 +133,48 @@ std::vector<SubtitleFile> SubtitleFilesOf(const std::filesystem::path& film) {
     return found;
 }
 
-SubtitleCues ReadSubtitleFile(const std::filesystem::path& file) {
-    SubtitleCues cues;
+SubtitleCues ReadSubtitleFile(const std::filesystem::path& file, const std::string& language) {
     std::ifstream in(file, std::ios::binary);
-    const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    return ReadSubtitleText(std::string((std::istreambuf_iterator<char>(in)), {}), language, Utf8(file.extension()));
+}
+
+SubtitleCues ReadSubtitleText(std::string bytes, const std::string& language, const std::string& extension) {
+    SubtitleCues cues;
+    if (bytes.empty()) return cues;
     // A file with a byte order mark tells its encoding itself.
     const bool marked = bytes.starts_with("\xFF\xFE") || bytes.starts_with("\xFE\xFF");
-    const char* const encoding = !marked && !IsUtf8(bytes) ? "CP1252" : nullptr;
-    AVFormatContext* format = nullptr;
-    if (avformat_open_input(&format, Utf8(file).c_str(), nullptr, nullptr) < 0) return cues;
-    if (avformat_find_stream_info(format, nullptr) >= 0 && format->nb_streams > 0) {
+    const char* const encoding = !marked && !IsUtf8(bytes) ? LegacyEncoding(language) : nullptr;
+    struct Bytes {
+        std::string text;
+        std::size_t at = 0;
+        static int Read(void* self, std::uint8_t* to, int size) {
+            auto& from = *static_cast<Bytes*>(self);
+            const std::size_t count = std::min(static_cast<std::size_t>(size), from.text.size() - from.at);
+            if (count == 0) return AVERROR_EOF;
+            std::memcpy(to, from.text.data() + from.at, count);
+            from.at += count;
+            return static_cast<int>(count);
+        }
+        static std::int64_t Seek(void* self, std::int64_t offset, int whence) {
+            auto& from = *static_cast<Bytes*>(self);
+            const auto size = static_cast<std::int64_t>(from.text.size());
+            if ((whence & AVSEEK_SIZE) != 0) return size;
+            const std::int64_t to = offset + ((whence & ~AVSEEK_FORCE) == SEEK_CUR ? static_cast<std::int64_t>(from.at) : (whence & ~AVSEEK_FORCE) == SEEK_END ? size : 0);
+            if (to < 0 || to > size) return AVERROR(EINVAL);
+            from.at = static_cast<std::size_t>(to);
+            return to;
+        }
+    } from{std::move(bytes)};
+    constexpr int kPiece = 16384;
+    AVIOContext* input = avio_alloc_context(static_cast<unsigned char*>(av_malloc(kPiece)), kPiece, 0, &from, &Bytes::Read, nullptr, &Bytes::Seek);
+    AVFormatContext* format = avformat_alloc_context();
+    format->pb = input;
+    // A playlist, which names files and addresses for FFmpeg to open, is not one of these.
+    AVDictionary* options = nullptr;
+    av_dict_set(&options, "format_whitelist", "srt,webvtt,ass", 0);
+    const bool opened = avformat_open_input(&format, ("subtitles" + extension).c_str(), nullptr, &options) >= 0;   // it frees the context when it fails
+    av_dict_free(&options);
+    if (opened && avformat_find_stream_info(format, nullptr) >= 0 && format->nb_streams > 0) {
         if (const std::unique_ptr<SubtitleDecoder> decoder = SubtitleDecoder::Open(format->streams[0], 0, 0, encoding)) {
             AVPacket* packet = av_packet_alloc();
             while (av_read_frame(format, packet) >= 0) {
@@ -151,7 +185,9 @@ SubtitleCues ReadSubtitleFile(const std::filesystem::path& file) {
             av_packet_free(&packet);
         }
     }
-    avformat_close_input(&format);
+    if (opened) avformat_close_input(&format);
+    av_freep(&input->buffer);
+    avio_context_free(&input);
     return cues;
 }
 

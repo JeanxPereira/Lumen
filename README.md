@@ -49,6 +49,10 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   Such a film is taken up where it was left too, from the start screens, Continue Watching and its page: it is kept by its ids and not by its
   address, the add-ons are asked again, and the same file is chosen when it is still there (its tracks come back then), else one of the same
   group. A show goes on with the next episode that is out, in the version of the last one.
+  The subtitles they have for the film join its own in the subtitles menu, by language, those of the system's languages before the others, and in
+  a language the one made for a release like the one playing is first. One is fetched when it is chosen; it is shown again the next time, and the
+  next episode shows one in its language. The add-ons are sent what the stream says of its file (its name, size and hash), by which they find the
+  ones that fit.
   What they list follows the folders' shelves in the library, and their answers and pictures are kept in `%LOCALAPPDATA%\Glassier\Lumen\Answers`.
   Search (Ctrl+F in the library) looks through the folders by name and asks every add-on that can be searched for the words typed, once they
   stand for a moment; it shows the first page each one gives.

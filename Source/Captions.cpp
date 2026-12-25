@@ -192,12 +192,51 @@ std::vector<Components::ControlOverlay> CaptionParts(std::span<const std::shared
 
 Components::SubtitleChoices SubtitleChoicesOf(const Media& media) {
     Components::SubtitleChoices choices;
-    for (const SubtitleTrack& track : media.SubtitleTracks()) choices.tracks.push_back(TrackName(track.title, track.language, choices.tracks.size() + 1));
+    choices.tracks = TrackNames(media.SubtitleTracks());
     choices.shown = media.ShownSubtitles(), choices.restored = media.SubtitlesToShow();
     for (const Look& look : kLooks) choices.styles.push_back(look.name);
     choices.style = static_cast<std::size_t>(ActiveCaptionStyle());
     choices.chooseStyle = [](std::size_t style) { SetActiveCaptionStyle(static_cast<CaptionStyle>(style)); };
     return choices;
+}
+
+void ArrangeLanguages(std::vector<Components::MenuItem>& rows, const Media& media) {
+    using Components::MenuItem;
+    for (MenuItem& row : rows) {
+        if (row.title != "Language") {   // SubtitleRows' own name for it
+            ArrangeLanguages(row.submenu, media);
+            continue;
+        }
+        std::vector<SubtitleTrack> tracks = media.SubtitleTracks();
+        tracks.resize(std::min(tracks.size(), row.submenu.size()));   // one may have come since the rows were made
+        const TrackGroups groups = GroupTracks(tracks);
+        std::vector<MenuItem> arranged;
+        for (const std::size_t track : groups.own) arranged.push_back(std::move(row.submenu[track]));
+        const auto put = [&](std::vector<MenuItem>& into, const LanguageGroup& group) {
+            MenuItem language;
+            if (group.tracks.size() == 1) {
+                language = std::move(row.submenu[group.tracks.front()]);
+                language.title = group.name + (tracks[group.tracks.front()].failed ? " (did not load)" : "");
+                return into.push_back(std::move(language));
+            }
+            language.title = group.name;
+            for (const std::size_t track : group.tracks) language.checked = language.checked || row.submenu[track].checked, language.submenu.push_back(std::move(row.submenu[track]));
+            into.push_back(std::move(language));
+        };
+        if (!arranged.empty() && !(groups.near.empty() && groups.others.empty())) arranged.push_back(MenuItem::Separator());
+        for (const LanguageGroup& group : groups.near) put(arranged, group);
+        if (groups.near.empty()) {
+            for (const LanguageGroup& group : groups.others) put(arranged, group);
+        } else if (!groups.others.empty()) {
+            MenuItem others;
+            others.title = "Other Languages";
+            for (const LanguageGroup& group : groups.others) put(others.submenu, group);
+            others.checked = std::ranges::any_of(others.submenu, &MenuItem::checked);
+            arranged.push_back(MenuItem::Separator());
+            arranged.push_back(std::move(others));
+        }
+        row.submenu = std::move(arranged);
+    }
 }
 
 std::vector<std::string> SoundTrackNames(const Media& media) {

@@ -61,7 +61,12 @@ constexpr double kBeforePlaying = 2.0;
 
 class Film final : public Media {
 public:
+    Film() { link_->film = this; }
     ~Film() override {
+        {
+            const std::lock_guard<std::mutex> lock(link_->mutex);
+            link_->film = nullptr, link_->stop.request_stop();
+        }
         audio_.reset();   // its thread asks for sound no more
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -125,7 +130,7 @@ public:
         if (videoIndex_ < 0 && soundIndex_ < 0) return Fail(error, ahead_ ? "What the server sent has neither a picture nor a sound that Lumen plays." : "Media: the file has neither a picture nor a sound that can be decoded");
         // The subtitles: the files beside the film, read whole, then the file's own streams, read as they pass.
         for (SubtitleFile& beside : ahead_ ? std::vector<SubtitleFile>() : SubtitleFilesOf(place.file)) {
-            SubtitleCues cues = ReadSubtitleFile(beside.path);
+            SubtitleCues cues = ReadSubtitleFile(beside.path, beside.track.language);
             if (cues.Count() > 0) captions_.push_back({-1, std::move(beside.track), nullptr, std::move(cues)});
         }
         for (unsigned i = 0; i < file_->nb_streams; ++i) {
@@ -256,6 +261,8 @@ public:
     std::vector<SubtitleTrack> SubtitleTracks() const override {
         std::vector<SubtitleTrack> tracks;
         for (const Captions& captions : captions_) tracks.push_back(captions.named);
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const Added& added : added_) tracks.push_back(added.given.track);
         return tracks;
     }
     std::optional<std::size_t> ShownSubtitles() const override {
@@ -264,16 +271,27 @@ public:
     }
     std::optional<std::size_t> SubtitlesToShow() const override {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (captions_.empty()) return std::nullopt;
-        return lastCaptions_.value_or(0);
+        if (lastCaptions_ || !captions_.empty()) return lastCaptions_.value_or(0);
+        if (added_.empty()) return std::nullopt;
+        return static_cast<std::size_t>(std::ranges::min_element(added_, {}, [](const Added& added) { return std::pair(added.given.track.rank, -added.given.track.likeness); }) - added_.begin());
+    }
+    void AddSubtitles(std::vector<AddedSubtitles> more) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (AddedSubtitles& one : more) added_.push_back({std::move(one), {}, false, false});
+        ++captionsRevision_;
+    }
+    std::size_t SubtitlesRevision() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return captionsRevision_;
     }
     void SetSubtitles(std::optional<std::size_t> index) override {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if ((index && *index >= captions_.size()) || index == shownCaptions_) return;
+            if ((index && *index >= captions_.size() + added_.size()) || index == shownCaptions_) return;
             shownCaptions_ = index;
             if (!index) return;
             lastCaptions_ = index;
+            if (*index >= captions_.size()) return ReadAdded(*index - captions_.size());
             // A track of pictures is read only while it shows: the film is read again from here to have it.
             if (!captions_[*index].decoder || !captions_[*index].decoder->Pictures()) return;
             if (!thread_.joinable()) return ReadCaptions();
@@ -285,7 +303,8 @@ public:
     std::vector<std::shared_ptr<const Subtitle>> Subtitles() const override {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!shownCaptions_) return {};
-        return captions_[*shownCaptions_].cues.At(const_cast<Film*>(this)->Clock() - start_);
+        const SubtitleCues& cues = *shownCaptions_ < captions_.size() ? captions_[*shownCaptions_].cues : added_[*shownCaptions_ - captions_.size()].cues;
+        return cues.At(const_cast<Film*>(this)->Clock() - start_);
     }
     void SetRate(double rate) override {
         {
@@ -581,6 +600,28 @@ private:
         if (ahead_) waiting_ = Now();
     }
 
+    // Under the mutex: an added track that was chosen, unless it was read or is being.
+    void ReadAdded(std::size_t index) {
+        Added& added = added_[index];
+        if (added.whole || added.reading) return;
+        added.reading = true, added.given.track.failed = false;
+        std::thread([link = link_, index, read = added.given.read, stop = link_->stop.get_token()] {
+            std::optional<SubtitleCues> cues = read(stop);
+            const std::lock_guard<std::mutex> lock(link->mutex);
+            if (link->film != nullptr) link->film->TakeAdded(index, std::move(cues));
+        }).detach();
+    }
+    // The thread's that read it. One that could not be read is not shown, and may be chosen again.
+    void TakeAdded(std::size_t index, std::optional<SubtitleCues> cues) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Added& added = added_[index];
+        added.reading = false, added.whole = cues.has_value(), added.given.track.failed = !cues;
+        if (cues) added.cues = std::move(*cues);
+        else if (shownCaptions_ == captions_.size() + index) shownCaptions_.reset();
+        if (!cues && lastCaptions_ == captions_.size() + index) lastCaptions_.reset();
+        ++captionsRevision_;
+    }
+
     // Which streams of subtitles are read: every one of texts, of pictures the shown one alone. Before the thread or on it, under the mutex.
     void ReadCaptions() {
         for (std::size_t i = 0; i < captions_.size(); ++i)
@@ -852,7 +893,22 @@ private:
         std::unique_ptr<SubtitleDecoder> decoder;
         SubtitleCues cues;
     };
-    std::vector<Captions> captions_;
+    std::vector<Captions> captions_;   // all there from the opening
+    // The tracks that came later, whose places follow theirs; under the mutex.
+    struct Added {
+        AddedSubtitles given;
+        SubtitleCues cues;
+        bool whole = false, reading = false;
+    };
+    std::vector<Added> added_;
+    std::size_t captionsRevision_ = 0;   // under the mutex
+    // What the threads that read them have of the film; they may outlive it.
+    struct Link {
+        std::mutex mutex;
+        Film* film = nullptr;
+        std::stop_source stop;
+    };
+    const std::shared_ptr<Link> link_ = std::make_shared<Link>();
     std::optional<std::size_t> shownCaptions_, lastCaptions_;   // under the mutex
     std::size_t heard_ = 0;    // the decoding thread's: the track whose decoder is open
     std::size_t asked_ = 0;    // under the mutex

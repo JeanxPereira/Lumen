@@ -176,6 +176,7 @@ std::unique_ptr<Showing> Player::Make(std::shared_ptr<Media> media, Place film) 
         if (fromStart) seen->position = 0.0;
         if (made->keeps) made->TakeUp(*seen);
     }
+    if (remote && made->place.film) made->AskSubtitles(addOns_->Active(), remembers_ ? SubtitlesFor(*made->place.film, library_.Films()) : std::nullopt);
     for (Style* const style : {static_cast<Style*>(&made->av), static_cast<Style*>(&made->tv)}) style->SetTitleBar(titleBar_), style->SetHost(host_);
     return made;
 }
@@ -197,7 +198,7 @@ void Player::Change(Photon::Wanted film, bool told) {
         *why = found.why;
         for (std::size_t i = 0; i < found.streams.size() && i < kTried && !stop.stop_requested(); ++i) {
             const Photon::Stream& stream = found.streams[i];
-            *place = {{}, {stream.address, stream.requestHeaders}, film.film.Words(), film.film, film.fromStart};
+            *place = {{}, {stream.address, stream.requestHeaders}, film.film.Words(), film.film, stream, film.fromStart};
             place->film->file = Photon::FileOf(stream), place->film->group = stream.bingeGroup;
             std::string refused;
             if (std::shared_ptr<Media> media = Media::Open(*place, stop, &refused)) return media;
@@ -533,6 +534,7 @@ void Player::OpenMenu(Point at, bool pressed) {
         if (const Components::SubtitleChoices choices = SubtitleChoicesOf(*media); !choices.tracks.empty()) {
             MenuItem subtitles = item("Subtitles", "captions.bubble", {});
             subtitles.submenu = Components::SubtitleRows(choices, [media](std::optional<std::size_t> track) { media->SetSubtitles(track); });
+            ArrangeLanguages(subtitles.submenu, *media);
             items.push_back(std::move(subtitles));
         }
     }
@@ -611,6 +613,7 @@ void Player::Pace(const std::atomic<bool>& stop) {
     double kept = Now();
     bool paused = true;
     NetworkNote::Kind told = NetworkNote::Kind::None;
+    std::size_t subtitles = 0;
     while (!stop) {
         std::shared_ptr<Media> media;
         {
@@ -623,6 +626,7 @@ void Player::Pace(const std::atomic<bool>& stop) {
         }
         const std::optional<double> due = media->UntilNextPicture();
         if (const NetworkNote::Kind kind = NetworkNote::KindOf(*media); std::exchange(told, kind) != kind) Redraw();
+        if (const std::size_t now = media->SubtitlesRevision(); std::exchange(subtitles, now) != now) Redraw();
         const bool was = std::exchange(paused, media->Paused());
         if ((paused && !was) || (!paused && Now() - kept >= kKeep)) Remember(), kept = Now();
         Rest(std::min(due.value_or(kLook), kLook));

@@ -145,7 +145,8 @@ bool ToManifest(const Value& top, Manifest* manifest, std::string* error) {
 std::vector<Subtitles> SubtitlesIn(const std::vector<Value>& items) {
     std::vector<Subtitles> all;
     for (const Value& item : items) {
-        Subtitles one {LooseText(item, "id"), TextOf(item, "lang"), TextOf(item, "label"), TextOf(item, "url")};
+        Subtitles one {LooseText(item, "id"), TextOf(item, "lang"), TextOf(item, "label"), TextOf(item, "url"), TextOf(item, "subtitleFileName")};
+        if (one.release.empty()) one.release = TextOf(item, "movieReleaseName");
         if (!one.url.empty() && !one.language.empty()) all.push_back(std::move(one));
     }
     return all;

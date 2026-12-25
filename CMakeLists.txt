@@ -22,6 +22,7 @@ include(CMake/FFmpeg.cmake)
 
 # The player, for the program and its check.
 add_library(LumenPlayer STATIC
+    Source/AddOnSubtitles.cpp
     Source/Captions.cpp
     Source/Library.cpp
     Source/NetworkNote.cpp
@@ -40,6 +41,7 @@ add_library(LumenPlayer STATIC
     Source/Photon/Film.cpp
     Source/Photon/FilmAhead.cpp
     Source/Photon/FindStreams.cpp
+    Source/Photon/FindSubtitles.cpp
     Source/Photon/Kept.cpp
     Source/Photon/Network.cpp
     Source/Photon/Protocol.cpp
@@ -103,7 +105,7 @@ target_compile_options(LumenTests PRIVATE -Wno-c2y-extensions)
 add_test(NAME LumenTests COMMAND LumenTests)
 
 # The add-ons: what is read of them, and asked over the network of a server of the test's own, which needs Node.
-add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Film.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp Source/Photon/Streams.cpp Source/Photon/Version.cpp)
+add_executable(PhotonTests Tests/TestPhotonAddOns.cpp Tests/TestPhotonCatalogues.cpp Tests/TestPhotonClient.cpp Tests/TestPhotonFilms.cpp Tests/TestPhotonLive.cpp Tests/TestPhotonNetwork.cpp Tests/TestPhotonProtocol.cpp Source/Catalogue/FileName.cpp Source/Catalogue/Told.cpp Source/Photon/AddOns.cpp Source/Photon/Catalogues.cpp Source/Photon/Client.cpp Source/Photon/Film.cpp Source/Photon/FilmAhead.cpp Source/Photon/FindStreams.cpp Source/Photon/FindSubtitles.cpp Source/Media/Subtitles.cpp Source/Media/SubtitleStream.cpp Source/Photon/Kept.cpp Source/Photon/Network.cpp Source/Photon/Protocol.cpp Source/Photon/Search.cpp Source/Photon/Streams.cpp Source/Photon/Version.cpp)
 target_include_directories(PhotonTests PRIVATE Source)
 target_link_libraries(PhotonTests PRIVATE GlassierApp FFmpeg doctest::doctest_with_main)
 glassier_target_warnings(PhotonTests)

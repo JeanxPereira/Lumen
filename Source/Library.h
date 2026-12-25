@@ -15,6 +15,12 @@
 
 namespace Lumen {
 
+// An add-on's subtitles that were chosen: the add-ons are asked again for them, and their places may be others.
+struct ChosenSubtitles {
+    std::string language, id;
+    bool operator==(const ChosenSubtitles&) const = default;
+};
+
 struct Seen {
     std::string path;    // UTF-8, absolute; empty for an add-on's
     std::string title;
@@ -23,6 +29,7 @@ struct Seen {
     std::optional<std::size_t> subtitles;    // the track shown, none: off
     bool played = false;                     // it was once seen to its end
     std::optional<Photon::Film> from = {};   // an add-on's
+    std::optional<ChosenSubtitles> added = {};   // shown in place of a track of its own
     // What tells it from the others: its path or, an add-on's, its ids.
     std::string Key() const { return from ? from->Key() : path; }
     bool operator==(const Seen&) const = default;
@@ -44,6 +51,9 @@ std::string TimeText(const Seen& film);
 // What the films played say of an add-on's film about to play: the file it was, when it is there, and the group of the title's last one, so that a
 // show goes on in the same version.
 void GoOnWith(Photon::Film& film, const std::vector<Seen>& films);
+
+// The add-on's subtitles a film is to show: those it had, or for one not seen before those of the title's last one, in the same language.
+std::optional<ChosenSubtitles> SubtitlesFor(const Photon::Film& film, const std::vector<Seen>& films);
 
 // A film put first, in place of what was known of the same one (once played, it stays so); the oldest past `most` go.
 void PutFirst(std::vector<Seen>& films, Seen film, std::size_t most);

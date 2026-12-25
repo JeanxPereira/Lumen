@@ -80,6 +80,74 @@ TEST_CASE("Subtitles: a track's name, a file's tag beside the film, and the trac
     CHECK(FirstSubtitles({english, beside}, "eng") == 1);
 }
 
+namespace {
+
+SubtitleTrack Added(const char* language, const char* id = "") {
+    SubtitleTrack track{"", language};
+    track.added = true, track.id = id, track.rank = LanguageRank(language, {"pt-BR", "eng", "en"});
+    return track;
+}
+
+} // namespace
+
+TEST_CASE("Subtitles: a language by its code, OpenSubtitles' own or its name, among a person's") {
+    CHECK(LanguageName("pob") == "Portuguese (Brazil)");
+    CHECK(LanguageName("zht") == "Chinese (Traditional)");
+    CHECK(LanguageName("xyz") == "xyz");
+    const std::vector<std::string> mine{"pt-BR", "en-US"};
+    CHECK(LanguageRank("pob", mine) == 0);
+    CHECK(LanguageRank("por", mine) == 1);
+    CHECK(LanguageRank("Portuguese (Brazil)", mine) == 0);
+    CHECK(LanguageRank("eng", mine) == 3);
+    CHECK(LanguageRank("fre", mine) == SubtitleTrack::kForeign);
+    CHECK(LanguageRank("xyz", {"xyz"}) == SubtitleTrack::kForeign);
+    CHECK(std::string(LegacyEncoding("rus")) == "CP1251");
+    CHECK(std::string(LegacyEncoding("pob")) == "CP1252");
+    CHECK(std::string(LegacyEncoding("zht")) == "BIG5");
+    CHECK(std::string(LegacyEncoding("")) == "CP1252");
+}
+
+TEST_CASE("Subtitles: the add-ons' tracks by language, a person's first and the others in the alphabet's order") {
+    const std::vector<SubtitleTrack> tracks{{"SDH", "eng"}, Added("ita"), Added("eng"), Added("pob"), Added("fre"), Added("por"), Added("pob")};
+    CHECK(TrackNames(tracks) == std::vector<std::string>{"English (SDH)", "Italian", "English", "Portuguese (Brazil)", "French", "Portuguese", "Portuguese (Brazil) 2"});
+    const TrackGroups groups = GroupTracks(tracks);
+    CHECK(groups.own == std::vector<std::size_t>{0});
+    REQUIRE(groups.near.size() == 3);
+    CHECK(groups.near[0].name == "Portuguese (Brazil)");
+    CHECK(groups.near[0].tracks == std::vector<std::size_t>{3, 6});
+    CHECK(groups.near[1].name == "Portuguese");
+    CHECK(groups.near[2].name == "English");
+    REQUIRE(groups.others.size() == 2);
+    CHECK(groups.others[0].name == "French");
+}
+
+TEST_CASE("Subtitles: the add-on's track chosen before is found again, or one in its language") {
+    const std::vector<SubtitleTrack> tracks{{"", "pob"}, Added("por", "1"), Added("pob", "2"), Added("pob", "3")};
+    CHECK(FindChosen(tracks, "pob", "3", false) == 3);
+    CHECK_FALSE(FindChosen(tracks, "pob", "9", false).has_value());
+    CHECK(FindChosen(tracks, "pob", "9", true) == 2);
+    CHECK(FindChosen({tracks[0], tracks[1]}, "pob", "", true) == 1);
+    CHECK_FALSE(FindChosen(tracks, "fre", "", true).has_value());
+}
+
+TEST_CASE("Subtitles: of an add-on's many in one language the one made for the file that plays is first") {
+    const char* const file = "A.Film.2019.1080p.BluRay.x264-GROUP.mkv";
+    CHECK(Likeness(file, "a film 2019 1080p bluray x264 group.srt") == doctest::Approx(1.0));
+    CHECK(Likeness(file, "A.Film.2019.720p.HDTV-OTHER") > 0.0);
+    CHECK(Likeness("", file) == 0.0);
+    std::vector<SubtitleTrack> tracks;
+    for (const char* const release : {"A.Film.2019.720p.HDTV.x264-OTHER.srt", "A.Film.2019.1080p.BluRay.x264-GROUP.srt", "A.Film.2019.1080p.BluRay.x264-GROUP.srt"}) {
+        tracks.push_back(Added("pob"));
+        tracks.back().release = release, tracks.back().likeness = Likeness(release, file);
+    }
+    CHECK(GroupTracks(tracks).near.at(0).tracks == std::vector<std::size_t>{1, 2, 0});
+    CHECK(FindChosen(tracks, "pob", "", true) == 1);
+    tracks[1].failed = true;
+    CHECK(TrackNames(tracks) == std::vector<std::string>{"A.Film.2019.720p.HDTV.x264-OTHER.srt", "A.Film.2019.1080p.BluRay.x264-GROUP.srt (did not load)", "A.Film.2019.1080p.BluRay.x264-GROUP.srt 2"});
+    tracks[0].release = "A.Film.With.A.Name.That.Goes.On.And.On.2019.2160p.UHD.BluRay.REMUX-GROUP.srt";
+    CHECK(TrackNames(tracks)[0] == "A.Film.With.A.Name.That.Goes.On.\xE2\x80\xA6" "D.BluRay.REMUX-GROUP.srt");
+}
+
 TEST_CASE("Captions: a line breaks at its last space that fits, and inside a word only when the word alone does not") {
     const Fixed measure;
     CHECK(CaptionLines("one two three", 80.0, 13.0, 1.0, measure) == std::vector<std::string>{"one two", "three"});

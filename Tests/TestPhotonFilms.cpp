@@ -1,6 +1,8 @@
 // Films read ahead of their playing, and the add-ons asked for where a film is, against the server of TestAddon.
+#include "Media/SubtitleStream.h"
 #include "Photon/FilmAhead.h"
 #include "Photon/FindStreams.h"
+#include "Photon/FindSubtitles.h"
 #include "Photon/Streams.h"
 
 extern "C" {
@@ -10,6 +12,7 @@ extern "C" {
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -17,6 +20,7 @@ extern "C" {
 #include <string>
 #include <thread>
 
+using namespace Lumen;
 using namespace Lumen::Photon;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
@@ -241,6 +245,42 @@ TEST_CASE("films: the stream that was chosen is the only one tried") {
     const FoundStreams found = FindStreams({good}, chosen, {});
     REQUIRE(found.streams.size() == 1);
     CHECK(found.streams[0].name == "hls");
+}
+
+TEST_CASE("films: the add-ons' subtitles, those that came with the stream first, and one that is silent holding back no other") {
+    const Film many{"movie", "lumen:many", "lumen:many"};
+    Stream stream;
+    stream.subtitles = {{"a", "por", "", Server() + "/media/clip.srt"}, {"b", "por", "", "file:///C:/a.srt"}};
+    std::vector<Subtitles> all;
+    std::size_t times = 0;
+    FindSubtitles({At("/fault/server"), At(""), At("")}, many, stream, {}, [&](std::vector<Subtitles> found) { ++times, all.insert(all.end(), found.begin(), found.end()); });
+    CHECK(times == 2);   // the second time an address comes it is left out
+    REQUIRE(all.size() == 18);
+    CHECK(all[0].id == "a");
+    const auto read = [&](const char* id) {
+        const auto one = std::ranges::find(all, id, &Subtitles::id);
+        REQUIRE(one != all.end());
+        const std::optional<SubtitleCues> cues = ReadSubtitles(*one, {});
+        return cues && !cues->At(6.0).empty() ? cues->At(6.0)[0]->text : std::string("none");
+    };
+    CHECK(read("eng-1") == "Acentua\xC3\xA7\xC3\xA3o");
+    CHECK(read("pob-2") == "Legenda em portugu\xC3\xAAs: a\xC3\xA7\xC3\xA3o");
+    CHECK(read("dut-0") == "none");
+    CHECK(read("dut-1") == "none");
+    CHECK(read("dut-2") == "none");
+}
+
+TEST_CASE("films: a subtitle's text is read as what it is, and as nothing that opens another file") {
+    const auto text = [](std::string bytes, const char* language = "", const char* extension = ".srt") {
+        const SubtitleCues cues = ReadSubtitleText(std::move(bytes), language, extension);
+        return cues.At(1.5).empty() ? std::string("none") : cues.At(1.5)[0]->text;
+    };
+    CHECK(text("WEBVTT\n\n00:01.000 --> 00:02.000\n<i>Hello</i>\n") == "Hello");
+    CHECK(text("[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+               "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hello\\Nyou\n") == "Hello\nyou");
+    CHECK(text("1\n00:00:01,000 --> 00:00:02,000\n\xCF\xF0\xE8\xE2\xE5\xF2\n", "rus") == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82");
+    CHECK(text("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n" + Server() + "/media/clip.srt\n#EXT-X-ENDLIST\n", "", ".m3u8") == "none");
+    CHECK(text("") == "none");
 }
 
 TEST_SUITE_END();

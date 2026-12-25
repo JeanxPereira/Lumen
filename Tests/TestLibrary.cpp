@@ -92,6 +92,17 @@ TEST_CASE("library: a show goes on in the version it was seen in") {
     CHECK(other.group.empty());
 }
 
+TEST_CASE("library: a show goes on with the add-on's subtitles in the language of its last episode") {
+    std::vector<Seen> films = {Episode("tt1:1:2", 2, 100.0), Episode("tt1:1:1", 1, 2690.0)};
+    films[0].added = ChosenSubtitles{"pob", "42"};
+    CHECK(FromValue(ToValue(films)) == films);
+    CHECK(SubtitlesFor({"series", "tt1", "tt1:1:2"}, films) == ChosenSubtitles{"pob", "42"});
+    CHECK(SubtitlesFor({"series", "tt1", "tt1:1:3"}, films) == ChosenSubtitles{"pob", ""});
+    // One that was seen without them stays so.
+    CHECK_FALSE(SubtitlesFor({"series", "tt1", "tt1:1:1"}, films).has_value());
+    CHECK_FALSE(SubtitlesFor({"series", "tt9", "tt9:1:1"}, films).has_value());
+}
+
 TEST_CASE("library: the time a film has left, or its length when it starts again") {
     const auto text = [](double position, double duration) { return TimeText({"a", "A", position, duration, 0, std::nullopt, false}); };
     CHECK(text(2400.0, 6720.0) == "1 h 12 min left");

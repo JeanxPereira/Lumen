@@ -61,6 +61,7 @@ struct Manifest {
 
 struct Subtitles {
     std::string id, language, label, url;
+    std::string release = {};   // the file they were made for; OpenSubtitles' addon says it, the protocol does not know it
     bool operator==(const Subtitles&) const = default;
 };
 

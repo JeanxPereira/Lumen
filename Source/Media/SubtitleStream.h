@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 struct AVCodecContext;
@@ -46,7 +47,10 @@ struct SubtitleFile {
     std::filesystem::path path;
 };
 std::vector<SubtitleFile> SubtitleFilesOf(const std::filesystem::path& film);
-// A subtitle file's cues; none when it cannot be read. A text that is not UTF-8 is taken as Windows-1252.
-SubtitleCues ReadSubtitleFile(const std::filesystem::path& file);
+// A subtitle file's cues; none when it cannot be read. A text that is not UTF-8 is taken as its language's Windows code page (LegacyEncoding).
+SubtitleCues ReadSubtitleFile(const std::filesystem::path& file, const std::string& language = {});
+// The same of a file's bytes, which may come from anywhere: they are read as SubRip, WebVTT or ASS and as nothing else. `extension` is what they are
+// when they do not say it themselves.
+SubtitleCues ReadSubtitleText(std::string bytes, const std::string& language, const std::string& extension = ".srt");
 
 } // namespace Lumen

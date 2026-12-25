@@ -16,9 +16,17 @@ namespace Lumen {
 // One of a film's subtitle tracks: the file's title for it, its language's code, each empty when nothing says; whether only what is
 // foreign in the film is in it (forced); whether it is a file beside the film.
 struct SubtitleTrack {
+    static constexpr std::size_t kForeign = static_cast<std::size_t>(-1);
     std::string title, language;
     bool forced = false;
     bool beside = false;
+    // An add-on's: found while the film plays, and read when it is chosen; `failed`, it could not be.
+    bool added = false, failed = false;
+    std::string id = {};            // the add-on's name for it
+    std::string release = {};       // the film's file they were made for, when that is said
+    std::size_t rank = kForeign;    // LanguageRank's, for the person
+    double likeness = 0.0;          // Likeness of that file and the one that plays: what fits one release may be seconds off in another
+    bool operator==(const SubtitleTrack&) const = default;
 };
 
 // A subtitle that is a picture (a Blu-ray's, a DVD's, a broadcast's), its frame in parts of the film's picture.
@@ -59,11 +67,37 @@ private:
 // The overrides ({...}) are left out and drawings with them, \N and \n end a line, \h is a space.
 std::string SubtitleTextOf(std::string_view event);
 
-// A language's name in English from its code (ISO 639-1, 639-2, or with a region: "pt-BR"); the code itself when it is not known.
+// A language's name in English from its code (ISO 639-1, 639-2, with a region: "pt-BR", or one of OpenSubtitles' own: "pob"); the code itself when
+// it is not known.
 std::string LanguageName(std::string_view code);
+// Where a language, by its code or its name, stands among a person's, the lowest first; its own region comes before another's. kForeign: it is none
+// of them.
+std::size_t LanguageRank(std::string_view language, const std::vector<std::string>& languages);
+// How alike two releases' names are, 0 to 1, by the words they share; neither case nor the files' kinds count.
+double Likeness(std::string_view one, std::string_view other);
+// What a subtitle file in a language is written in when it is not UTF-8, as iconv names it.
+const char* LegacyEncoding(std::string_view language);
 
 // The name a menu shows for a track: its language's and its title, or what there is of them, or its number (from 1).
 std::string TrackName(const std::string& title, const std::string& language, std::size_t number);
+
+// The names a menu shows for a film's tracks, each another's: the add-ons may have many in one language, told apart by their releases.
+std::vector<std::string> TrackNames(const std::vector<SubtitleTrack>& tracks);
+
+// A film's tracks as a menu of languages shows them, by their places: its own one by one, then the add-ons' by language, those of the person's
+// before the others, which are in the alphabet's order; in a language the likeliest to fit is first.
+struct LanguageGroup {
+    std::string name;
+    std::vector<std::size_t> tracks;
+};
+struct TrackGroups {
+    std::vector<std::size_t> own;
+    std::vector<LanguageGroup> near, others;
+};
+TrackGroups GroupTracks(const std::vector<SubtitleTrack>& tracks);
+
+// The add-on's track that was chosen before: the very one, or, where any in its language will do, the likeliest to fit in its own region's, else in it.
+std::optional<std::size_t> FindChosen(const std::vector<SubtitleTrack>& tracks, const std::string& language, const std::string& id, bool any);
 
 // What a subtitle file's name says about it beside a film: "Film.pt-BR.srt" or "Film.srt" for "Film.mkv", the part between them (empty
 // for none). No value when the file is not one of the film's.

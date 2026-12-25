@@ -132,6 +132,13 @@ void GoOnWith(Photon::Film& film, const std::vector<Seen>& films) {
     if (last != films.end()) film.group = last->from->group;
 }
 
+std::optional<ChosenSubtitles> SubtitlesFor(const Photon::Film& film, const std::vector<Seen>& films) {
+    if (const auto same = std::ranges::find(films, film.Key(), &Seen::Key); same != films.end()) return same->added;
+    const auto last = std::ranges::find_if(films, [&](const Seen& other) { return other.from && other.from->type == film.type && other.from->title == film.title; });
+    if (last == films.end() || !last->added) return std::nullopt;
+    return ChosenSubtitles{last->added->language, {}};
+}
+
 Value ToValue(const std::vector<Seen>& films) {
     Value list;
     list.kind = Value::Kind::Array;
@@ -143,6 +150,12 @@ Value ToValue(const std::vector<Seen>& films) {
         if (film.from) entry.entries.emplace("AddOn", ToValue(*film.from));
         else entry.entries.emplace("Path", Text(film.path));
         if (film.subtitles) entry.entries.emplace("Subtitles", Whole(*film.subtitles));
+        if (film.added) {
+            Value added;
+            added.kind = Value::Kind::Dictionary;
+            added.entries = {{"Language", Text(film.added->language)}, {"Id", Text(film.added->id)}};
+            entry.entries.emplace("AddOnSubtitles", std::move(added));
+        }
         if (film.played) entry.entries.emplace("Played", Whole(1));
         list.items.push_back(std::move(entry));
     }
@@ -160,6 +173,7 @@ std::vector<Seen> FromValue(const Value& value) {
         film.title = TextOf(entry, "Title");
         film.position = RealOf(entry, "Position"), film.duration = RealOf(entry, "Duration");
         film.sound = WholeOf(entry, "Sound").value_or(0), film.subtitles = WholeOf(entry, "Subtitles");
+        if (const Value* const added = entry.Find("AddOnSubtitles"); added != nullptr && !TextOf(*added, "Language").empty()) film.added = ChosenSubtitles{TextOf(*added, "Language"), TextOf(*added, "Id")};
         film.played = WholeOf(entry, "Played").value_or(0) != 0;
         films.push_back(std::move(film));
     }
