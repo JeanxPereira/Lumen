@@ -5,6 +5,7 @@
 
 #include "Photon/Protocol.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -21,6 +22,12 @@ struct Version {
 };
 // Each part empty when it is not said, or left out when another says it.
 Version VersionOf(const Stream& stream);
+
+// The kinds a list of versions is narrowed to, the sharpest first; Unsaid: the add-on does not tell.
+enum class Sharpness : std::uint8_t { UltraHd, QuadHd, FullHd, Hd, Standard, Unsaid };
+inline constexpr std::array kSharpnesses{Sharpness::UltraHd, Sharpness::QuadHd, Sharpness::FullHd, Sharpness::Hd, Sharpness::Standard, Sharpness::Unsaid};
+Sharpness SharpnessOf(const Version& version);
+const char* NameOf(Sharpness sharpness);   // "4K"; also what the one chosen is kept as
 
 std::string SizeText(std::uint64_t bytes);
 

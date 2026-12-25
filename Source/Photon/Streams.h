@@ -3,6 +3,7 @@
 // Every stream the add-ons have of a film, for a person to choose from. Any thread; an answer is told by `changed`, from a thread of its own.
 
 #include "Photon/FindStreams.h"
+#include "Photon/Version.h"
 
 #include <cstddef>
 #include <functional>
@@ -15,7 +16,10 @@ namespace Lumen::Photon {
 struct StreamGroup {
     std::string addOn;             // its name; empty for the streams that came with what is told of the title
     std::vector<Stream> streams;   // those this player plays, in the add-on's order
+    std::vector<Sharpness> sharp;  // of each of them
 };
+// Those there are among them, the sharpest first.
+std::vector<Sharpness> SharpnessesOf(const std::vector<StreamGroup>& groups);
 struct StreamList {
     std::vector<StreamGroup> groups;    // in the add-ons' order, those that have any
     std::vector<std::string> silent;    // the names of the add-ons that failed

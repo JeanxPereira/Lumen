@@ -1,5 +1,6 @@
 #include "Photon/Streams.h"
 
+#include <algorithm>
 #include <mutex>
 #include <optional>
 #include <stop_token>
@@ -25,9 +26,9 @@ StreamList ListOf(const std::vector<std::string>& names, const std::vector<std::
         if (!answers[i]) continue;
         const Failure& failure = answers[i]->failure;
         if (failure && failure.fault != Fault::NotFound) list.silent.push_back(names[i]);
-        StreamGroup group{names[i], {}};
+        StreamGroup group{names[i], {}, {}};
         for (const Stream& stream : answers[i]->streams) {
-            if (stream.Playable()) group.streams.push_back(stream);
+            if (stream.Playable()) group.streams.push_back(stream), group.sharp.push_back(SharpnessOf(VersionOf(stream)));
             else if (stream.kind == Stream::Kind::Torrent) ++list.torrents;
         }
         if (!group.streams.empty()) list.groups.push_back(std::move(group));
@@ -37,6 +38,13 @@ StreamList ListOf(const std::vector<std::string>& names, const std::vector<std::
 }
 
 } // namespace
+
+std::vector<Sharpness> SharpnessesOf(const std::vector<StreamGroup>& groups) {
+    std::vector<Sharpness> there;
+    for (const Sharpness each : kSharpnesses)
+        if (std::ranges::any_of(groups, [&](const StreamGroup& group) { return std::ranges::contains(group.sharp, each); })) there.push_back(each);
+    return there;
+}
 
 Streams::Streams(std::function<void()> changed) : board_(std::make_shared<Board>()) { board_->changed = std::move(changed); }
 

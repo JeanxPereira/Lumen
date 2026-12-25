@@ -46,6 +46,7 @@ On Windows FFmpeg is a pinned LGPL build downloaded at configure (`CMake/FFmpeg.
   played.
   Versions, beside Play and over the cards of the episodes and of Continue Watching, lists every stream they have of it, by add-on, with its
   sharpness, its size and what the add-on says of it, and the one last played before the others; the one chosen is the only one tried.
+  The list may be narrowed to those of one sharpness, which is kept for the next film that has some.
   Such a film is taken up where it was left too, from the start screens, Continue Watching and its page: it is kept by its ids and not by its
   address, the add-ons are asked again, and the same file is chosen when it is still there (its tracks come back then), else one of the same
   group. A show goes on with the next episode that is out, in the version of the last one;

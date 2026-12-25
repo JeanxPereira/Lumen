@@ -16,6 +16,7 @@
 #include <Glassier/Components/SidebarList.h>
 #include <Glassier/Components/TextField.h>
 #include <Glassier/Material/SdfEffect/RoundedCorners.h>
+#include <Glassier/Platform/Preferences.h>
 #include <Glassier/Runtime/Animation.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <set>
@@ -70,6 +72,7 @@ struct CatalogueModel {
     std::string opening, refused, why;
     std::optional<Photon::Wanted> choosing;                 // the film whose versions are shown, over the page it was asked for on
     std::shared_ptr<const Photon::StreamList> versions = std::make_shared<const Photon::StreamList>();
+    std::optional<Photon::Sharpness> sharp;                 // the versions shown are these alone, of any film that has some; none: all
     std::string chosen;                                     // the address of the one that is being opened or was refused; empty: none was chosen
     std::function<void(const std::string& video)> choose;   // the versions of a video of the title told
     std::function<void(Photon::Film)> chooseOf;             // of one played before, or the one after it
@@ -863,6 +866,48 @@ Element ListingPage(const Model& model, const Photon::Listing& listing) {
     return Grid(model, GridStyle::Poster, std::move(heading), std::move(cards));
 }
 
+constexpr const char* kSharpKey = "VersionQuality";
+
+std::optional<Photon::Sharpness> KeptSharpness() {
+    const std::optional<Glassier::Asset::Value> kept = Platform::Preferences::CopyValue("Lumen", kSharpKey);
+    if (!kept || kept->kind != Glassier::Asset::Value::Kind::String) return std::nullopt;
+    const auto named = std::ranges::find(Photon::kSharpnesses, kept->text, [](Photon::Sharpness each) { return std::string(Photon::NameOf(each)); });
+    return named != Photon::kSharpnesses.end() ? std::optional(*named) : std::nullopt;
+}
+
+void KeepSharpness(std::optional<Photon::Sharpness> sharp) {
+    Glassier::Asset::Value value;
+    value.kind = Glassier::Asset::Value::Kind::String, value.text = sharp ? Photon::NameOf(*sharp) : "All";
+    std::string error;
+    if (!Platform::Preferences::SetValue("Lumen", kSharpKey, value, &error)) std::fprintf(stderr, "Lumen: the versions' quality was not kept: %s\n", error.c_str());
+}
+
+// One kind the versions are narrowed to, or all: the one chosen is white with black words, as Lumen's selections are.
+struct KindChip {
+    Model model;
+    std::optional<Photon::Sharpness> kind;
+    bool on = false;
+    State<bool> pointed = false;
+    Element body() const {
+        constexpr double kHeight = 28.0, kSide = 14.0;
+        return Line(kind ? Photon::NameOf(*kind) : "All", 13.0, on ? Color{0.0f, 0.0f, 0.0f, 1.0f} : kWhite, Weight::Semibold)
+            .Frame(std::nullopt, kHeight)
+            .Padding(Runtime::EdgeInsets{0.0, kSide, 0.0, kSide})
+            .Background(Rounded(on ? kWhite : White(*pointed ? 0.18f : 0.1f), kHeight * 0.5))
+            .Overlay(C::TapArea(
+                [model = model.get(), kind = kind] {
+                    if (std::exchange(model->sharp, kind) == kind) return;
+                    KeepSharpness(kind);
+                    if (model->changed) model->changed();
+                },
+                {},
+                [pointed = pointed](bool in) {
+                    if (*pointed != in) Runtime::WithAnimation(Runtime::Animation::EaseInOut(0.15), [&] { pointed.Set(in); });
+                }));
+    }
+    bool operator==(const KindChip& other) const { return kind == other.kind && on == other.on; }
+};
+
 // One of a film's versions: how sharp it is, what its add-on says of it and how large it is.
 struct VersionRow {
     Model model;
@@ -911,15 +956,22 @@ Element VersionsPage(const Model& model) {
         std::string name;
         std::vector<VersionRow> rows;
     };
+    std::vector<Photon::Sharpness> kinds = Photon::SharpnessesOf(list.groups);
+    // While some add-on is still to answer, the kind chosen may come yet: the others are not shown for a moment in its place.
+    if (model->sharp && list.asking && !std::ranges::contains(kinds, *model->sharp)) kinds.insert(std::ranges::upper_bound(kinds, *model->sharp), *model->sharp);
+    const std::optional<Photon::Sharpness> only = model->sharp && std::ranges::contains(kinds, *model->sharp) ? model->sharp : std::nullopt;
     auto groups = std::make_shared<std::vector<Group>>();
-    std::size_t count = 0;
+    std::size_t count = 0, shown = 0;
     bool found = false;
     for (const Photon::StreamGroup& each : list.groups) {
         Group group{each.addOn, {}};
-        for (const Photon::Stream& stream : each.streams) {
+        for (std::size_t i = 0; i < each.streams.size(); ++i) {
+            const Photon::Stream& stream = each.streams[i];
+            ++count;
+            if (only && each.sharp[i] != *only) continue;
             const bool chosen = !model->chosen.empty() && stream.address == model->chosen;
             VersionRow row{model, stream, width, {}, chosen && model->refused == key ? model->why : std::string(), chosen && model->opening == key};
-            ++count;
+            ++shown;
             if (!found && !file.empty() && Photon::FileOf(stream) == file) {
                 found = true, row.note = each.addOn;
                 groups->insert(groups->begin(), Group{"Last Played", {std::move(row)}});
@@ -930,10 +982,15 @@ Element VersionsPage(const Model& model) {
         if (!group.rows.empty()) groups->push_back(std::move(group));
     }
     std::vector<Element> heading{Line(film.Words(), 17.0, kWhite, Weight::Bold)};
-    if (count > 0) heading.push_back(Line(list.asking ? "Asking your add-ons\xE2\x80\xA6" : Number(count, "version", "versions"), 13.0, White(kSecondary)));
+    if (count > 0) heading.push_back(Line(list.asking ? "Asking your add-ons\xE2\x80\xA6" : (shown < count ? std::to_string(shown) + " of " : "") + Number(count, "version", "versions"), 13.0, White(kSecondary)));
     // Beside the button that goes back.
     std::vector<Element> page{HStack({.spacing = 6.0}, std::move(heading)).Padding(Runtime::EdgeInsets{0.0, 28.0, 0.0, 0.0})};
-    if (count == 0) {
+    if (kinds.size() > 1 && count > 0) {
+        std::vector<Element> chips{Element(KindChip{model, std::nullopt, !only}).Id("kind all")};
+        for (const Photon::Sharpness each : kinds) chips.push_back(Element(KindChip{model, each, only == each}).Id(std::string("kind ") + Photon::NameOf(each)));
+        page.push_back(HStack({.spacing = 8.0}, std::move(chips)).Padding(Runtime::EdgeInsets{12.0, 0.0, 4.0, 0.0}));
+    }
+    if (shown == 0) {
         page.push_back(Line(list.asking ? "Asking your add-ons\xE2\x80\xA6" : list.why, 17.0, White(kSecondary), Weight::Bold).Frame(width, std::max(1.0, model->body.height - 2.0 * (model->top + 48.0))));
     } else {
         std::vector<Runtime::LazySection> sections(groups->size());
@@ -1071,6 +1128,7 @@ CatalogueScreen::CatalogueScreen(std::filesystem::path assets, const Photon::Add
         const auto [type, id] = ToldOf(title.id);
         return !id.empty() && Photon::Offers(addOns_.Active(), type, id);
     };
+    model_->sharp = KeptSharpness();
     model_->play = [this](const std::string& video, bool fromStart) { PlayTold(video, fromStart); };
     model_->goOn = [this](Photon::Film film) { Open({std::move(film)}); };
     model_->choose = [this](const std::string& video) {
