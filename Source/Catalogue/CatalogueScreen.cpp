@@ -18,6 +18,7 @@
 #include <Glassier/Material/SdfEffect/RoundedCorners.h>
 #include <Glassier/Platform/Preferences.h>
 #include <Glassier/Runtime/Animation.h>
+#include <Glassier/Symbol/Name.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
 
@@ -294,7 +295,7 @@ Element StatusRow(const CatalogueModel& model, const std::string& key) {
     constexpr double kBar = 26.0, kThick = 4.0;
     const Seen* const seen = model.SeenOf(key);
     const Watched watched = seen != nullptr ? WatchedOf(*seen) : Watched::No;
-    std::vector<Element> row{C::SymbolImage(watched == Watched::Yes ? "checkmark" : "play.fill", 11.0, Symbol::MediumSemiboldScalars, White(kSecondary))};
+    std::vector<Element> row{C::SymbolImage(watched == Watched::Yes ? "checkmark"_symbol : "play.fill"_symbol, 11.0, Symbol::MediumSemiboldScalars, White(kSecondary))};
     if (watched == Watched::Partly)
         row.push_back(ZStack(Runtime::Alignment{Leading, Center},
                              {C::Shape(C::ShapeKind::Capsule, White(0.2f)),
@@ -345,7 +346,7 @@ struct Card {
                           .Overlay(C::Picture(std::move(shade)))
                           .Overlay(C::TextBlock(Words(name, 13.0, kWhite, Weight::Bold), {.limit = 3, .widest = width - 24.0}).Padding(12.0), {Leading, Bottom});
         }
-        if (bare || (now && !now->picture)) picture = std::move(picture).Overlay(C::SymbolImage("film", 30.0, Symbol::MediumLightScalars, White(0.35f)));
+        if (bare || (now && !now->picture)) picture = std::move(picture).Overlay(C::SymbolImage("film"_symbol, 30.0, Symbol::MediumLightScalars, White(0.35f)));
         // Going from the card to its button tells both, in either order.
         const auto tells = [&](int place) {
             return [pointed = pointed, hovered = hovered, place](bool in) {
@@ -357,7 +358,7 @@ struct Card {
         picture = std::move(picture).Overlay(Rounded(White(0.1f), kRadius, 0.5)).Overlay(Rounded(kWhite, kRadius, 2.0).Opacity(*pointed != 0 ? 1.0 : 0.0)).Overlay(C::TapArea(action, {}, tells(1)));
         if (versions && *pointed != 0)
             picture = std::move(picture).Overlay(C::Shape(C::ShapeKind::Circle, *pointed == 2 ? kWhite : Color{0.0f, 0.0f, 0.0f, 0.6f})
-                                                     .Overlay(C::SymbolImage("list.bullet", 13.0, Symbol::MediumSemiboldScalars, *pointed == 2 ? kBlack : kWhite))
+                                                     .Overlay(C::SymbolImage("list.bullet"_symbol, 13.0, Symbol::MediumSemiboldScalars, *pointed == 2 ? kBlack : kWhite))
                                                      .Overlay(C::TapArea(versions, {}, tells(2)))
                                                      .Frame(28.0, 28.0)
                                                      .Padding(8.0),
@@ -466,7 +467,7 @@ struct Shelf {
             if (const double at = shelf.Offset(card); true) shelf.To(TurnShelf(at, forward, card, shelf.cards.size(), shelf.Width()));
         };
         Element arrow = C::Shape(C::ShapeKind::Capsule, back)
-                            .Overlay(C::SymbolImage(forward ? "chevron.compact.right" : "chevron.compact.left", 26.0, Symbol::MediumRegularScalars, White(kSecondary)))
+                            .Overlay(C::SymbolImage(forward ? "chevron.compact.right"_symbol : "chevron.compact.left"_symbol, 26.0, Symbol::MediumRegularScalars, White(kSecondary)))
                             .Frame(28.0, 52.0)
                             .Opacity(shown ? 1.0 : 0.0);
         return shown ? std::move(arrow).Overlay(C::TapArea(turn, {}, Tells(forward ? 2 : 1))) : std::move(arrow);
@@ -475,7 +476,7 @@ struct Shelf {
         if (parts.empty()) {
             std::vector<Element> words{Line(heading, 17.0, kWhite, Weight::Bold)};
             if (!note.empty()) words.push_back(Line(note, 13.0, White(kSecondary)));
-            if (all) words.push_back(C::SymbolImage("chevron.right", 11.0, Symbol::MediumSemiboldScalars, White(kSecondary)));
+            if (all) words.push_back(C::SymbolImage("chevron.right"_symbol, 11.0, Symbol::MediumSemiboldScalars, White(kSecondary)));
             Element line = HStack({.spacing = 6.0}, std::move(words));
             return all ? std::move(line).Overlay(C::TapArea(all)) : std::move(line);
         }
@@ -496,7 +497,7 @@ struct Shelf {
             request.pressed = false;
             shelf.model->actions.menu(std::move(request));
         };
-        return HStack({.spacing = 4.0}, std::move(name), C::SymbolImage("chevron.up.chevron.down", 13.0, Symbol::MediumMediumScalars, White(kSecondary))).Overlay(C::TapArea(open)).Id("seasons");
+        return HStack({.spacing = 4.0}, std::move(name), C::SymbolImage("chevron.up.chevron.down"_symbol, 13.0, Symbol::MediumMediumScalars, White(kSecondary))).Overlay(C::TapArea(open)).Id("seasons");
     }
     Element body() const {
         if (cards.empty()) return Spacer(0.0);
@@ -535,7 +536,7 @@ struct Shelf {
 struct PlayButton {
     std::string id, title;
     double played = 0.0;
-    std::string symbol = "play.fill";
+    std::string symbol = "play.fill"_symbol;
     std::function<void()> action;
     State<bool> pressed = false;
     Element body() const {
@@ -718,9 +719,9 @@ Element TitlePage(const Model& model, const Title& title) {
         // A show has its episodes only once they are told.
         if (const std::string which = VideoOf(title, video); !show || !title.videos.empty()) {
             const bool opening = !model->opening.empty();
-            std::vector<Element> buttons{PlayButton{(opening ? "opening " : "told ") + key, opening ? "Opening\xE2\x80\xA6" : played > 0.0 ? TimeText(*seen) : "Play", opening ? 0.0 : played, opening ? "xmark" : "play.fill",
+            std::vector<Element> buttons{PlayButton{(opening ? "opening " : "told ") + key, opening ? "Opening\xE2\x80\xA6" : played > 0.0 ? TimeText(*seen) : "Play", opening ? 0.0 : played, opening ? "xmark"_symbol : "play.fill"_symbol,
                                                     [model = model.get(), which, opening] { opening ? model->GiveUp() : model->play(which, false); }}};
-            if (!opening && played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), which] { model->play(which, true); }).Id("again " + key));
+            if (!opening && played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise"_symbol, [model = model.get(), which] { model->play(which, true); }).Id("again " + key));
             if (!opening) buttons.push_back(C::ActionButton("Versions", "", [model = model.get(), which] { model->choose(which); }).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge).Id("versions " + key));
             below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
             if (!model->refused.empty()) below(C::TextBlock(Words(model->why, 13.0, White(kFaded)), {.limit = 2, .widest = 280.0}), 10.0);
@@ -736,13 +737,13 @@ Element TitlePage(const Model& model, const Title& title) {
         else if (model->rest == Rest::Unknown) say("None of your add-ons told of its episodes.");
         else {
             say("Your add-ons do not tell of its episodes. Cinemeta, Stremio\xE2\x80\x99s catalog, does. While it is on, it is also sent the names of the titles in your folders.");
-            below(PlayButton{"cinemeta", "Turn On Cinemeta", 0.0, "plus", model->actions.useCinemeta}, 12.0);
+            below(PlayButton{"cinemeta", "Turn On Cinemeta", 0.0, "plus"_symbol, model->actions.useCinemeta}, 12.0);
         }
     } else if (!here && !offered) {
         below(Line("Not in your folders", 13.0, White(kSecondary), Weight::Medium), 20.0);
     } else if (here) {
-        std::vector<Element> buttons{PlayButton{video.path, played > 0.0 ? TimeText(*seen) : "Play", played, "play.fill", [model = model.get(), path = video.path] { Play(*model, path); }}};
-        if (played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise", [model = model.get(), path = video.path] { Play(*model, path, true); }).Id("again " + video.path));
+        std::vector<Element> buttons{PlayButton{video.path, played > 0.0 ? TimeText(*seen) : "Play", played, "play.fill"_symbol, [model = model.get(), path = video.path] { Play(*model, path); }}};
+        if (played > 0.0) buttons.push_back(RoundButton("arrow.counterclockwise"_symbol, [model = model.get(), path = video.path] { Play(*model, path, true); }).Id("again " + video.path));
         below(HStack({.spacing = 12.0}, std::move(buttons)), 20.0);
     }
 
@@ -1018,7 +1019,7 @@ Element SearchBar(const Model& model) {
 
 Element NothingFound(const Model& model) {
     const bool typed = model->words.find_first_not_of(' ') != std::string::npos;
-    Element nothing = !typed             ? Element(C::ContentUnavailableView{"Search", "magnifyingglass", "Films and shows in your folders and from your add-ons."})
+    Element nothing = !typed             ? Element(C::ContentUnavailableView{"Search", "magnifyingglass"_symbol, "Films and shows in your folders and from your add-ons."})
                       : model->searching ? Line("Searching\xE2\x80\xA6", 17.0, White(kSecondary), Weight::Bold)
                                          : Element(C::ContentUnavailableView::Search(model->words));
     return std::move(nothing).Frame(PageWidth(*model), model->body.height - model->top - kSearchTop - kSearchField).Padding(Runtime::EdgeInsets{0.0, kSidebar, 0.0, 0.0});
@@ -1050,7 +1051,7 @@ Element EmptyPage(const Model& model) {
     std::vector<Element> words{Line(model->reading ? "Reading your folders\xE2\x80\xA6" : "No films yet", 22.0, kWhite, Weight::Bold)};
     if (!model->reading) {
         words.push_back(Line("Choose a folder with your films and shows.", 13.0, White(kSecondary)));
-        words.push_back(Element(PlayButton{"add", "Add Folder\xE2\x80\xA6", 0.0, "folder.badge.plus", model->actions.addFolder}).Padding(Runtime::EdgeInsets{12.0, 0.0, 0.0, 0.0}));
+        words.push_back(Element(PlayButton{"add", "Add Folder\xE2\x80\xA6", 0.0, "folder.badge.plus"_symbol, model->actions.addFolder}).Padding(Runtime::EdgeInsets{12.0, 0.0, 0.0, 0.0}));
     }
     return VStack({Center, 8.0}, std::move(words)).Frame(PageWidth(*model), model->body.height).Padding(Runtime::EdgeInsets{0.0, kSidebar, 0.0, 0.0});
 }
@@ -1081,7 +1082,7 @@ struct PageView {
             layers.push_back(Element(C::ScrollContainer{{.model = model->ScrollOf(page)}, std::move(content)}).Id("page " + page));
         }
         if (title != nullptr || listing != nullptr || model->choosing)
-            layers.push_back(RoundButton("chevron.backward", [model = model.get()] { model->Back(); }).Padding(Runtime::EdgeInsets{model->top + 8.0, kSidebar + 16.0, 0.0, 0.0}).Id("back"));
+            layers.push_back(RoundButton("chevron.backward"_symbol, [model = model.get()] { model->Back(); }).Padding(Runtime::EdgeInsets{model->top + 8.0, kSidebar + 16.0, 0.0, 0.0}).Id("back"));
         return ZStack(Runtime::Alignment{Leading, Top}, std::move(layers)).Frame(model->body.width, model->body.height, {Leading, Top});
     }
     bool operator==(const PageView& other) const { return model == other.model; }
@@ -1095,7 +1096,7 @@ struct SidebarView {
         (void)*revision;
         C::SidebarListView list;
         const auto icon = [](const char* symbol) { return C::SymbolImage(symbol, 15.0, Symbol::MediumRegularScalars, kWhite); };
-        list.rows = {{"3", "Search", icon("magnifyingglass")}, {"0", "Home", icon("house")}, {"1", "Films", icon("film")}, {"2", "Shows", icon("tv")}, {"add", "Add Folder\xE2\x80\xA6", icon("folder.badge.plus")}};
+        list.rows = {{"3", "Search", icon("magnifyingglass"_symbol)}, {"0", "Home", icon("house"_symbol)}, {"1", "Films", icon("film"_symbol)}, {"2", "Shows", icon("tv"_symbol)}, {"add", "Add Folder\xE2\x80\xA6", icon("folder.badge.plus"_symbol)}};
         list.selection = std::to_string(static_cast<int>(model->section));
         list.select = [model = model.get()](const std::string& id) {
             if (id == "add") model->actions.addFolder();
