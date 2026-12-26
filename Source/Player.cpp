@@ -98,11 +98,7 @@ struct Player::Inbox {
     bool folders = false;          // the person's folders changed
 };
 
-std::filesystem::path FindAssets() {
-    std::filesystem::path found = App::FindAssets();
-    if (found.empty() && std::filesystem::exists(LUMEN_ASSETS_HINT)) found = LUMEN_ASSETS_HINT;
-    return found;
-}
+std::filesystem::path FindAssets() { return App::FindAssets(); }
 
 namespace {
 

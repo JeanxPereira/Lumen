@@ -82,6 +82,14 @@ card. The sound is the clock, and the pictures follow it.
 
 The secondary button opens a menu with everything else.
 
+## Download
+
+Get the zip from the [latest release](https://github.com/JeanxPereira/Lumen/releases/latest), extract all of it and open `Lumen.exe`. It is made
+and tested on 64-bit Windows 11, with a graphics card that has Vulkan. Windows may say that it does not know the program, because it is not signed: **More info**, then **Run anyway**.
+
+The first time, Lumen asks to download the fonts and symbols it draws with, from Apple's own server to your computer (48 MB). None of them come with
+Lumen. They are Apple's, and macOS's license allows their use on Apple's computers.
+
 ## Build
 
 You need Clang, the Vulkan SDK and Glassier's source beside this folder, with the macOS files Glassier draws from: `Shard Fetch Tools/Shard/Maps/26B131.shard Assets`, run in its folder, downloads them from Apple (140 MB).
@@ -92,6 +100,12 @@ cmake --build --preset windows-release
 ```
 
 `Lumen.exe` is then in `%LOCALAPPDATA%\Glassier\Apps`. [Building](Docs/Building.md) has the tests, the icon and where the libraries come from.
+
+## License
+
+Lumen's code is under the [Mozilla Public License 2.0](LICENSE): use it, change it and pass it on, and what you change in its files stays open.
+Glassier, which is inside the program, is not open source for now, so building Lumen needs access to it. FFmpeg and the other libraries keep their own
+licenses, which come with each release.
 
 ---
 

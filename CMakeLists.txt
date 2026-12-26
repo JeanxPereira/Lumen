@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(Lumen VERSION 0.0.0 LANGUAGES CXX)
+project(Lumen VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,6 +10,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(WIN32)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# The build tree's place, under the person's own folder, stays out of the program (__FILE__ in Boost's headers).
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${CMAKE_BINARY_DIR}/=>")
 
 # Glassier, the interface's library: its source tree beside this one unless GLASSIER_DIR names another.
 set(GLASSIER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Glassier" CACHE PATH "Glassier's source tree")
@@ -84,8 +87,6 @@ else()
 endif()
 target_include_directories(LumenPlayer PUBLIC Source)
 target_link_libraries(LumenPlayer PUBLIC GlassierApp FFmpeg PRIVATE Torrent)
-# Apple's files Glassier draws from, for a run from the build tree; GLASSIER_ASSETS names another place at run time.
-target_compile_definitions(LumenPlayer PRIVATE LUMEN_ASSETS_HINT="${GLASSIER_DIR}/Assets")
 glassier_target_warnings(LumenPlayer)
 glassier_kernels(LumenPlayer SOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Kernels" HEADER LumenKernels.h NAMESPACE Lumen::Kernels)
 
