@@ -6,6 +6,7 @@
 #include "Skips.h"
 
 #include <Glassier/Components/Primitives.h>
+#include <Glassier/Symbol/Name.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
 
@@ -75,7 +76,7 @@ UpNext::UpNext(Media& media, const Place& place, std::vector<Photon::Addon> addO
                 look.picture = offer.picture, look.pictureKey = "next episode", look.cornerRadius = 8.0, look.continuous = true;
                 picture = C::Picture(std::move(look));
             } else {
-                picture = std::move(picture).Overlay(C::SymbolImage("film", 24.0, Symbol::MediumLightScalars, White(0.35f)));
+                picture = std::move(picture).Overlay(C::SymbolImage("film"_symbol, 24.0, Symbol::MediumLightScalars, White(0.35f)));
             }
             std::vector<Element> lines{C::TextLine(Words(offer.episode.empty() ? "Next Episode" : "Next Episode \xC2\xB7 " + offer.episode, 11.0, White(0.65f)))};
             if (!offer.title.empty()) lines.push_back(C::TextBlock(Words(offer.title, 15.0, kWhite, true), {.limit = 2, .widest = words}));

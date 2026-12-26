@@ -761,6 +761,8 @@ private:
         auto card = std::make_shared<CardPicture>();
         card->texture = held->data[0];
         card->index = static_cast<int>(reinterpret_cast<std::intptr_t>(held->data[1]));
+        // FFmpeg takes the right and the bottom off a picture on the card, and leaves these to be read.
+        card->left = static_cast<int>(frame->crop_left), card->top = static_cast<int>(frame->crop_top);
         AVBufferRef* device = av_buffer_ref(card_);
         const std::shared_ptr<AVBufferRef> shared(device, [](AVBufferRef* r) { av_buffer_unref(&r); });
         card->lock = [shared] { CardLock(shared.get(), true); };
@@ -770,8 +772,8 @@ private:
             av_frame_free(&frame);
         });
         auto picture = std::make_shared<VideoFrame>();
-        picture->width = frame->width, picture->height = frame->height;
-        picture->chromaWidth = (frame->width + 1) / 2, picture->chromaHeight = (frame->height + 1) / 2;
+        picture->width = frame->width - card->left, picture->height = frame->height - card->top;
+        picture->chromaWidth = (picture->width + 1) / 2, picture->chromaHeight = (picture->height + 1) / 2;
         picture->matrix = MatrixOf(frame);
         picture->fullRange = frame->color_range == AVCOL_RANGE_JPEG;
         picture->light = light_ = LightOf(frame, light_);

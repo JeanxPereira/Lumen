@@ -4,6 +4,7 @@
 
 #include <Glassier/Asset/Locations.h>
 #include <Glassier/Components/Primitives.h>
+#include <Glassier/Symbol/Name.h>
 #include <Glassier/UI.h>
 
 #include <algorithm>
@@ -85,7 +86,7 @@ struct PlayNext {
     Element body() const {
         C::ControlOverlay fill;
         fill.color = {1.0f, 1.0f, 1.0f, *pressed ? 0.9f : 1.0f}, fill.cornerRadius = 6.0, fill.continuous = true;
-        Element glyph = C::SymbolImage("play.fill", left ? 14.0 : 24.0, Symbol::MediumRegularScalars, kBlack).Frame(kGlyph, kGlyph);
+        Element glyph = C::SymbolImage("play.fill"_symbol, left ? 14.0 : 24.0, Symbol::MediumRegularScalars, kBlack).Frame(kGlyph, kGlyph);
         if (left)
             glyph = std::move(glyph).Overlay(Shown(Ring(*left, scale), "ring " + std::to_string(std::lround(*left * PostPlay::kSteps)) + " " + std::to_string(scale))
                                                  .Frame(kGlyph + kRingWidth, kGlyph + kRingWidth));

@@ -8,6 +8,7 @@
 #include <Glassier/Components/Primitives.h>
 #include <Glassier/Components/ScrollContainer.h>
 #include <Glassier/Runtime/Animation.h>
+#include <Glassier/Symbol/Name.h>
 #include <Glassier/UI.h>
 
 #include <algorithm>
@@ -81,7 +82,7 @@ Element FilmPicture(const StartFilm& film, bool large, double radius) {
     if (large && film.large && film.large->picture) return Shown(film.large->picture, film.largeKey, radius);
     if (film.small && film.small->picture) return Shown(film.small->picture, film.smallKey, radius);
     Element card = Filled({0.16f, 0.16f, 0.17f, 1.0f}, radius);
-    return film.small ? std::move(card).Overlay(C::SymbolImage("film", 34.0, Symbol::MediumLightScalars, White(0.35))) : std::move(card);
+    return film.small ? std::move(card).Overlay(C::SymbolImage("film"_symbol, 34.0, Symbol::MediumLightScalars, White(0.35))) : std::move(card);
 }
 
 Element ProgressLine(double played) {
@@ -101,7 +102,7 @@ struct WhiteButton {
     Element body() const {
         C::ControlOverlay text;
         text.text = title, text.pointSize = 13.0, text.medium = true, text.color = kBlack;
-        return HStack({.spacing = 6.0}, C::SymbolImage(symbol, 13.0, Symbol::MediumMediumScalars, kBlack), C::TextLine(std::move(text)))
+        return HStack({.spacing = 6.0}, C::SymbolImage(symbol, 13.0, Symbol::MediumMediumScalars, kBlack), C::TextLine(std::move(text)).FixedSize(true, false))
             .Padding(Runtime::EdgeInsets{0.0, 16.0, 0.0, 16.0})
             .Frame(std::nullopt, 36.0)
             .Background(C::Shape(C::ShapeKind::Capsule, White(*pressed ? 0.75 : 1.0)))
@@ -111,18 +112,18 @@ struct WhiteButton {
 };
 
 Element OpenButton(const StartModel& model) {
-    return C::ActionButton("Open\xE2\x80\xA6", "folder", model.choose).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
+    return C::ActionButton("Open\xE2\x80\xA6", "folder"_symbol, model.choose).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
 }
 
 Element LibraryButton(const StartModel& model) {
-    return C::ActionButton("Library", "books.vertical", model.library).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
+    return C::ActionButton("Library", "books.vertical"_symbol, model.library).ButtonStyle(GlassStyle).ButtonBorderShape(Capsule).ControlSize(ExtraLarge);
 }
 
 Element Buttons(const StartModel& model) {
     const StartFilm& film = model.films[model.selected];
     const bool begun = ResumeAt(film.seen) > 0.0, opening = model.opening == film.key;
-    WhiteButton play{film.key, begun ? "Continue" : "Play", "play.fill", [open = model.open, key = film.key] { open(key); }};
-    if (opening) play.title = "Opening\xE2\x80\xA6", play.symbol = "xmark", play.action = model.giveUp;
+    WhiteButton play{film.key, begun ? "Continue" : "Play", "play.fill"_symbol, [open = model.open, key = film.key] { open(key); }};
+    if (opening) play.title = "Opening\xE2\x80\xA6", play.symbol = "xmark"_symbol, play.action = model.giveUp;
     return HStack({.spacing = 12.0}, std::move(play), OpenButton(model), LibraryButton(model));
 }
 
@@ -259,7 +260,7 @@ Element LightBody(const StartModel& model) {
 
 Element EmptyBody(const StartModel& model) {
     return ZStack({}, {Filled(kBlack), VStack({Center, 24.0}, VStack({Center, 8.0}, Line("Lumen", 44.0, 1.0, true), Line("Open a film, or drop one here.", 15.0, 0.7)),
-                                              HStack({.spacing = 12.0}, WhiteButton{"open", "Open\xE2\x80\xA6", "folder", model.choose}, LibraryButton(model)))})
+                                              HStack({.spacing = 12.0}, WhiteButton{"open", "Open\xE2\x80\xA6", "folder"_symbol, model.choose}, LibraryButton(model)))})
         .Frame(model.body.width, model.body.height);
 }
 

@@ -141,8 +141,9 @@ bool VideoLayer::ShowCard(Platform::WindowRenderer& renderer, const VideoFrame& 
     }
     if (SUCCEEDED(hr)) {
         ID3D11VideoProcessor* processor = card.processor.Get();
-        // The decoder's texture is as large as the coded picture: the picture itself is its top-left part.
-        const RECT source{0, 0, frame.width, frame.height}, whole{0, 0, width, height};
+        // The decoder's texture is as large as the coded picture: the picture itself is a part of it.
+        const int left = frame.card->left, top = frame.card->top;
+        const RECT source{left, top, left + frame.width, top + frame.height}, whole{0, 0, width, height};
         card.context->VideoProcessorSetStreamFrameFormat(processor, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         card.context->VideoProcessorSetStreamSourceRect(processor, 0, TRUE, &source);
         card.context->VideoProcessorSetStreamDestRect(processor, 0, TRUE, &whole);

@@ -29,6 +29,7 @@ struct CardDevice {
 struct CardPicture {
     void* texture = nullptr;
     int index = 0;
+    int left = 0, top = 0;   // where in it the picture begins, in a file that crops there
     std::function<void()> lock, unlock;
     std::shared_ptr<void> keep;   // the decoder's hold on the picture
 };

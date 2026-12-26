@@ -17,6 +17,7 @@
 #include <Glassier/Components/Text.h>
 #include <Glassier/Platform/Clipboard.h>
 #include <Glassier/Platform/FileChooser.h>
+#include <Glassier/Symbol/Name.h>
 #include <Glassier/UI.h>
 #include <GlassierApp/App.h>
 
@@ -163,12 +164,12 @@ Player::Player(std::filesystem::path assets, bool remembers) : assets_(std::move
     for (App::SidebarPane& pane : App::SettingsPanes())
         if (pane.builtIn == 0) panes.push_back(std::move(pane));
     App::SidebarPane own;
-    own.title = "Player", own.symbol = "play.rectangle";
+    own.title = "Player", own.symbol = "play.rectangle"_symbol;
     own.enclosureLight = {0.0f, 122 / 255.0f, 1.0f, 1.0f}, own.enclosureDark = {10 / 255.0f, 132 / 255.0f, 1.0f, 1.0f};
     own.detail = [this] { return Runtime::Element(PlayerPane{tvStyle_, [this] { Redraw(); }, [this] { ReadFolders(); }}); };
     panes.push_back(std::move(own));
     App::SidebarPane addOns;
-    addOns.title = "Add-ons", addOns.symbol = "puzzlepiece.extension.fill";
+    addOns.title = "Add-ons", addOns.symbol = "puzzlepiece.extension.fill"_symbol;
     addOns.enclosureLight = {88 / 255.0f, 86 / 255.0f, 214 / 255.0f, 1.0f}, addOns.enclosureDark = {94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 1.0f};
     addOns.detail = [this] { return Runtime::Element(Photon::AddOnsPane{addOns_.get(), [this] { settings_->Refresh(); }}); };
     panes.push_back(std::move(addOns));
@@ -601,57 +602,57 @@ void Player::OpenMenu(Point at, bool pressed) {
     std::vector<MenuItem>& items = request.items;
     if (showing_) {
         const std::shared_ptr<Media> media = showing_->media;
-        items.push_back(item(media->Paused() ? "Play" : "Pause", media->Paused() ? "play.fill" : "pause.fill", [media] { media->SetPaused(!media->Paused()); }));
+        items.push_back(item(media->Paused() ? "Play" : "Pause", media->Paused() ? "play.fill"_symbol : "pause.fill"_symbol, [media] { media->SetPaused(!media->Paused()); }));
         if (media->HasSound())
-            items.push_back(item(media->Muted() ? "Unmute" : "Mute", media->Muted() ? "speaker.wave.2.fill" : "speaker.slash.fill", [media] { media->SetMuted(!media->Muted()); }));
-        MenuItem speed = item("Playback Speed", "speedometer", {});
+            items.push_back(item(media->Muted() ? "Unmute" : "Mute", media->Muted() ? "speaker.wave.2.fill"_symbol : "speaker.slash.fill"_symbol, [media] { media->SetMuted(!media->Muted()); }));
+        MenuItem speed = item("Playback Speed", "gauge.with.dots.needle.67percent"_symbol, {});
         for (const double rate : Components::TvDefaultSpeeds())
             speed.submenu.push_back(item(Components::TvSpeedTitle(rate), {}, [media, rate] { media->SetRate(rate); }, media->Rate() == rate));
         items.push_back(std::move(speed));
         if (const std::vector<std::string> names = SoundTrackNames(*media); names.size() > 1) {
-            MenuItem audio = item("Audio", "waveform", {});
+            MenuItem audio = item("Audio", "waveform"_symbol, {});
             for (std::size_t i = 0; i < names.size(); ++i) audio.submenu.push_back(item(names[i], {}, [media, i] { media->SetSoundTrack(i); }, media->HeardSoundTrack() == i));
             items.push_back(std::move(audio));
         }
         if (const Components::SubtitleChoices choices = SubtitleChoicesOf(*media); !choices.tracks.empty()) {
-            MenuItem subtitles = item("Subtitles", "captions.bubble", {});
+            MenuItem subtitles = item("Subtitles", "captions.bubble"_symbol, {});
             subtitles.submenu = Components::SubtitleRows(choices, [media](std::optional<std::size_t> track) { media->SetSubtitles(track); });
             ArrangeLanguages(subtitles.submenu, *media);
             items.push_back(std::move(subtitles));
         }
     }
-    if (showing_ && showing_->next->Next()) items.push_back(item("Next Episode", "forward.end.fill", [this] {
+    if (showing_ && showing_->next->Next()) items.push_back(item("Next Episode", "forward.end.fill"_symbol, [this] {
         if (showing_) showing_->next->Play(), Redraw();
     }));
     if (host_ != nullptr) {
         const bool full = host_->IsFullScreen();
-        items.push_back(item(full ? "Exit Full Screen" : "Enter Full Screen", full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", [host = host_] { host->ToggleFullScreen(); }));
+        items.push_back(item(full ? "Exit Full Screen" : "Enter Full Screen", full ? "arrow.down.right.and.arrow.up.left"_symbol : "arrow.up.left.and.arrow.down.right"_symbol, [host = host_] { host->ToggleFullScreen(); }));
     }
     if (!items.empty()) items.push_back(MenuItem::Separator());
-    MenuItem open = item("Open\xE2\x80\xA6", "folder", [this] { Choose(); });
+    MenuItem open = item("Open\xE2\x80\xA6", "folder"_symbol, [this] { Choose(); });
     open.keyEquivalent = "Ctrl+O";
     items.push_back(std::move(open));
     if (std::string copied = CopiedMagnet(); !copied.empty()) {
-        MenuItem link = item("Open Copied Magnet Link", "link", [this, copied] { OpenLink(copied); });
+        MenuItem link = item("Open Copied Magnet Link", "link"_symbol, [this, copied] { OpenLink(copied); });
         link.keyEquivalent = "Ctrl+V";
         items.push_back(std::move(link));
     }
     if (std::vector<MenuItem> films = RecentItems(); !films.empty()) {
-        MenuItem recent = item("Open Recent", "clock", {});
+        MenuItem recent = item("Open Recent", "clock"_symbol, {});
         recent.submenu = std::move(films);
         items.push_back(std::move(recent));
     }
-    if (!showing_) items.push_back(item(browsing_ ? "Start Screen" : "Library", browsing_ ? "play.rectangle" : "books.vertical", [this] { Browse(!browsing_); }));
+    if (!showing_) items.push_back(item(browsing_ ? "Start Screen" : "Library", browsing_ ? "play.rectangle"_symbol : "books.vertical"_symbol, [this] { Browse(!browsing_); }));
     if (showing_) {
-        items.push_back(item("Close Film", "xmark", [this] { Leave(); }));
+        items.push_back(item("Close Film", "xmark"_symbol, [this] { Leave(); }));
         items.push_back(MenuItem::Separator());
-        MenuItem style = item("Controls", "slider.horizontal.3", {});
+        MenuItem style = item("Controls", "slider.horizontal.3"_symbol, {});
         style.submenu.push_back(item("AVKit", {}, [this] { SetTvStyle(false); }, !*tvStyle_));
         style.submenu.push_back(item("TV", {}, [this] { SetTvStyle(true); }, *tvStyle_));
         items.push_back(std::move(style));
     }
     items.push_back(MenuItem::Separator());
-    MenuItem settings = item("Settings\xE2\x80\xA6", "gearshape", [this] { settings_->Open(); });
+    MenuItem settings = item("Settings\xE2\x80\xA6", "gearshape"_symbol, [this] { settings_->Open(); });
     settings.keyEquivalent = "Ctrl+,";
     items.push_back(std::move(settings));
     request.at = at, request.pressed = pressed;
@@ -728,16 +729,20 @@ void Player::Pace(const std::atomic<bool>& stop) {
     }
 }
 
+void Player::SetTitleBar(const Window::TitlebarToolbar& toolbar) {
+    titleBar_ = Window::TitleBarHeightOf(toolbar);
+    start_.SetTitleBar(titleBar_), catalogue_.SetTitleBar(titleBar_);
+    if (showing_)
+        for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
+}
+
 int Player::Run(App::WindowOptions options, App::WindowContent content, std::string* error) {
     options.program = "Lumen";
     options.body = Body();
     options.pictureContent = true;
     options.stage = stage_, options.backdrop = false;
     options.hosted = [this](Platform::WindowHost* host) { SetHost(host); };
-    titleBar_ = Window::TitleBarHeightOf(options.toolbar);
-    start_.SetTitleBar(titleBar_), catalogue_.SetTitleBar(titleBar_);
-    if (showing_)
-        for (Style* const style : {static_cast<Style*>(&showing_->av), static_cast<Style*>(&showing_->tv)}) style->SetTitleBar(titleBar_);
+    SetTitleBar(options.toolbar);
     std::atomic<bool> stop{false};
     std::thread pacer([&] { Pace(stop); });
     const int code = App::RunWindow(assets_, options, std::move(content), error);

@@ -248,6 +248,17 @@ TEST_CASE("torrents: a .torrent file, whose list is not asked for") {
     CHECK_FALSE(error.empty());
 }
 
+TEST_CASE("torrents: one who did not answer is soon asked again") {
+    Shared shared;
+    shared.Leave();
+    const std::jthread later([&] {
+        std::this_thread::sleep_for(1500ms);
+        shared.session->resume();
+    });
+    Failure failure;
+    CHECK(TorrentFile::Open(shared.LinkTo("Film.mkv"), For(12s), &failure) != nullptr);
+}
+
 TEST_CASE("torrents: a stream's address") {
     Stream stream;
     stream.kind = Stream::Kind::Torrent, stream.address = std::string(40, 'a'), stream.fileIndex = 3;
