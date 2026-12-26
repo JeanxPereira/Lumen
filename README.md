@@ -6,14 +6,14 @@
 
 **A media player made of Liquid Glass, for Windows.**
 
-[Features](Docs/Features.md) · [Building](Docs/Building.md) · [Glassier](https://github.com/JeanxPereira/Glassier)
+[Features](Docs/Features.md) · [Building](Docs/Building.md)
 
 <img src="Docs/Images/Player.png" width="860" alt="A film playing in Lumen, with glass controls over the amphitheatre of Pompeii">
 
 </div>
 
 Lumen plays your films in a window that looks and moves as macOS's do. The glass is real: every control bends the picture behind it, frame
-by frame, on the graphics card. It is written in C++ over [Glassier](https://github.com/JeanxPereira/Glassier), with no
+by frame, on the graphics card. It is written in C++ over Glassier, with no
 web view anywhere.
 
 ## Two sets of controls
