@@ -84,7 +84,7 @@ The secondary button opens a menu with everything else.
 
 ## Build
 
-You need Clang, the Vulkan SDK and Glassier's source beside this folder, with the macOS files its `ExtractApple` tool copies.
+You need Clang, the Vulkan SDK and Glassier's source beside this folder, with the macOS files Glassier draws from: `Shard Fetch Tools/Shard/Maps/26B131.shard Assets`, run in its folder, downloads them from Apple (140 MB).
 
 ```
 cmake --preset windows
