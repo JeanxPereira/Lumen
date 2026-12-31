@@ -1,6 +1,6 @@
 # Building Lumen
 
-Glassier's source tree is expected beside this one (`../Glassier`), or named by `GLASSIER_DIR`. The compiler is Clang, as Glassier
+The source tree of [Glassier](https://github.com/JeanxPereira/Glassier) is expected beside this one (`../Glassier`), or named by `GLASSIER_DIR`. The compiler is Clang, as Glassier
 requires, and the Vulkan SDK must be installed.
 
 ```

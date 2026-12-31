@@ -2,8 +2,8 @@ What Lumen is made of, and under what terms
 
 Lumen's own code is under the Mozilla Public License 2.0 (Lumen.txt). Its source: https://github.com/JeanxPereira/Lumen
 
-Glassier, the interface's library, is inside Lumen.exe. It is by the same author, is not open source, and may be passed on only as a
-part of Lumen's own releases.
+Glassier, the interface's library, is inside Lumen.exe. It is by the same author and under the same license, the Mozilla Public License 2.0
+(Lumen.txt). Its source: https://github.com/JeanxPereira/Glassier
 
 FFmpeg (the av*.dll and sw*.dll files) is under the GNU Lesser General Public License 3.0 (FFmpeg.txt), which adds to the GNU General Public
 License 3.0 (GPL-3.0.txt). They are the unchanged libraries of https://github.com/BtbN/FFmpeg-Builds (@FFMPEG@), whose

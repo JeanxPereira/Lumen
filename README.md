@@ -13,7 +13,7 @@
 </div>
 
 Lumen plays your films in a window that looks and moves as macOS's do. The glass is real: every control bends the picture behind it, frame
-by frame, on the graphics card. It is written in C++ over Glassier, with no
+by frame, on the graphics card. It is written in C++ over [Glassier](https://github.com/JeanxPereira/Glassier), with no
 web view anywhere.
 
 ## Two sets of controls
@@ -92,7 +92,7 @@ Lumen. They are Apple's, and macOS's license allows their use on Apple's compute
 
 ## Build
 
-You need Clang, the Vulkan SDK and Glassier's source beside this folder, with the macOS files Glassier draws from: `Shard Fetch Tools/Shard/Maps/26B131.shard Assets`, run in its folder, downloads them from Apple (140 MB).
+You need Clang, the Vulkan SDK and the source of [Glassier](https://github.com/JeanxPereira/Glassier) beside this folder, with the macOS files Glassier draws from: `Shard Fetch Tools/Shard/Maps/26B131.shard Assets`, run in its folder, downloads them from Apple (140 MB).
 
 ```
 cmake --preset windows
@@ -104,7 +104,7 @@ cmake --build --preset windows-release
 ## License
 
 Lumen's code is under the [Mozilla Public License 2.0](LICENSE): use it, change it and pass it on, and what you change in its files stays open.
-Glassier, which is inside the program, is not open source for now, so building Lumen needs access to it. FFmpeg and the other libraries keep their own
+Glassier, which is inside the program, is under the same license. FFmpeg and the other libraries keep their own
 licenses, which come with each release.
 
 ---
