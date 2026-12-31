@@ -7,7 +7,7 @@
 
 #include "Media/Media.h"
 
-#include <Glassier/Platform/WindowRenderer.h>
+#include <Glassier/Window/WindowRenderer.h>
 #include <Glassier/Render/Contents.h>
 #include <Glassier/Render/Context.h>
 #include <Glassier/Render/Layer.h>

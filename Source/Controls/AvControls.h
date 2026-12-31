@@ -6,7 +6,7 @@
 
 #include <Glassier/Components/GlassInteraction.h>
 #include <Glassier/Components/PlayerControls.h>
-#include <Glassier/Material/Glow/GlowTreeLayers.h>
+#include <Glassier/Material/GlowTreeLayers.h>
 
 #include <array>
 #include <functional>

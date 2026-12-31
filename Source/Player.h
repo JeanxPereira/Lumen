@@ -13,7 +13,7 @@
 #include "Start/StartScreen.h"
 
 #include <Glassier/Components/ControlParts.h>
-#include <Glassier/Platform/WindowHost.h>
+#include <Glassier/Window/WindowHost.h>
 #include <Glassier/Render/Layer.h>
 #include <Glassier/Types.h>
 #include <GlassierApp/SettingsWindow.h>

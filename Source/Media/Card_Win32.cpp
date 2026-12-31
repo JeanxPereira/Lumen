@@ -1,6 +1,6 @@
 #include "Media/Card.h"
 
-#include <Glassier/Platform/GpuDevice.h>
+#include <Glassier/Render/GpuDevice.h>
 
 #include <windows.h>
 

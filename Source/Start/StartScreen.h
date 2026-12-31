@@ -8,7 +8,7 @@
 
 #include <Glassier/Components/HostingView.h>
 #include <Glassier/Components/LabelMeasure.h>
-#include <Glassier/Platform/WindowHost.h>
+#include <Glassier/Window/WindowHost.h>
 #include <Glassier/Render/Layer.h>
 #include <Glassier/Runtime/Input.h>
 #include <Glassier/Types.h>

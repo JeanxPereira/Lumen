@@ -15,7 +15,7 @@
 #include <Glassier/Components/ScrollContainer.h>
 #include <Glassier/Components/SidebarList.h>
 #include <Glassier/Components/TextField.h>
-#include <Glassier/Material/SdfEffect/RoundedCorners.h>
+#include <Glassier/Material/RoundedCorners.h>
 #include <Glassier/Platform/Preferences.h>
 #include <Glassier/Runtime/Animation.h>
 #include <Glassier/Symbol/Name.h>

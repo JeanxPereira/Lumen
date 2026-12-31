@@ -8,8 +8,8 @@
 #include <Glassier/Components/LabelMeasure.h>
 #include <Glassier/Components/ScrollContainer.h>
 #include <Glassier/Components/TvPlayerControls.h>
-#include <Glassier/Platform/PopoverHost.h>
-#include <Glassier/Platform/WindowHost.h>
+#include <Glassier/Window/PopoverHost.h>
+#include <Glassier/Window/WindowHost.h>
 
 #include <filesystem>
 #include <functional>

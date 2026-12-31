@@ -4,9 +4,9 @@
 // and every one where there is no window, is drawn over the controls. Their look is Lumen's (Look.h).
 #include <Glassier/Components/LabelMeasure.h>
 #include <Glassier/Components/MenuOverlay.h>
-#include <Glassier/Platform/MenuHost.h>
-#include <Glassier/Platform/WindowHost.h>
-#include <Glassier/Platform/WindowRenderer.h>
+#include <Glassier/Window/MenuHost.h>
+#include <Glassier/Window/WindowHost.h>
+#include <Glassier/Window/WindowRenderer.h>
 
 #include <filesystem>
 #include <memory>

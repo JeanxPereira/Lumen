@@ -1,7 +1,7 @@
 #include "Video/VideoLayer.h"
 
 #include <Glassier/Components/LayerParts.h>
-#include <Glassier/Platform/GpuSurface.h>
+#include <Glassier/Render/GpuSurface.h>
 #include <Glassier/Render/Kernel.h>
 #include <LumenKernels.h>
 

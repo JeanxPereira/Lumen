@@ -23,7 +23,7 @@
 #include "Photon/Torrents.h"
 #include "Player.h"
 
-#include <Glassier/Material/Recipe/GlassRecipe.h>
+#include <Glassier/Material/GlassRecipe.h>
 #include <Glassier/Platform/ImageIo.h>
 #include <Glassier/Runtime/Timing.h>
 #include <GlassierApp/App.h>

@@ -6,10 +6,13 @@
 #include "Controls/Ramp.h"
 #include "Controls/Style.h"
 
+#include <Glassier/Components/GlassInteraction.h>
 #include <Glassier/Components/SliderKnobMotion.h>
 #include <Glassier/Components/TvPlayerControls.h>
+#include <Glassier/Material/GlowTreeLayers.h>
 #include <Glassier/Runtime/Spring.h>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,10 +45,9 @@ private:
     // the upper HUD's controls holds them all up.
     enum Control { FullScreenItem, AudioItem, SpeedItem, ChaptersItem, SubtitlesItem, SkipBack, Play, SkipForward, Timeline, Volume, Mute, Upper };
     static constexpr int kItems = 5;
-    // A transport button's two states, each on its spring: the scale's release bounces, the tint's does not.
+    // How far a transport button's glass is pressed, on its spring: the release bounces.
     struct Button {
         Glassier::Runtime::Spring scale{{Glassier::Components::TvPressDuration, 1.0}, 0.0};
-        Glassier::Runtime::Spring tint{{Glassier::Components::TvPressDuration, 1.0}, 0.0};
         void Depress(bool down);
     };
 
@@ -72,6 +74,11 @@ private:
     Ramp scrubbing_{0.0, Glassier::Components::TvScrubFadeDuration, Glassier::Components::EaseInEaseOutPoints};
     std::vector<Ramp> fills_{static_cast<std::size_t>(kItems), Ramp{0.0, Glassier::Components::TvItemFillDuration, Glassier::Components::EaseInEaseOutPoints}};
     Button buttons_[3];
+    // The interactive glasses, in the order of the model's `flex`.
+    std::array<Glassier::Rect, 5> Glasses() const { return {layout_.skipBack, layout_.play, layout_.skipForward, layout_.displayMode, layout_.auxiliary}; }
+    Glassier::Components::GlassInteraction glass_[5];
+    std::vector<std::unique_ptr<Glassier::Material::Glow::GlowTreeLayers>> glows_;
+    std::unique_ptr<Glassier::Components::ControlLayers> symbols_;
     // The sliders' knobs, the timeline's then the volume's: glass and grown while held, on their own motion.
     Glassier::Components::SliderKnobMotion knobs_[2];
     Glassier::Components::SliderKnobPose poses_[2];

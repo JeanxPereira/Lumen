@@ -8,7 +8,7 @@
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/LabelMeasure.h>
 #include <Glassier/Components/PlayerControls.h>
-#include <Glassier/Platform/WindowRenderer.h>
+#include <Glassier/Window/WindowRenderer.h>
 
 #include <cstdint>
 #include <filesystem>

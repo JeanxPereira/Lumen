@@ -2,6 +2,8 @@
 
 #include "Captions.h"
 
+#include <Glassier/Components/GlassFlex.h>
+
 #include <algorithm>
 #include <utility>
 
@@ -16,12 +18,12 @@ TvControls::TvControls(std::shared_ptr<Media> media, std::shared_ptr<Menus> menu
 
 void TvControls::Button::Depress(bool down) {
     scale.SetParameters(down ? Runtime::SpringParameters{C::TvPressDuration, 1.0} : Runtime::SpringParameters{C::TvReleaseDuration, 1.0 - C::TvReleaseBounce});
-    tint.SetParameters({down ? C::TvPressDuration : C::TvReleaseDuration, 1.0});
-    scale.SetTarget(down ? 1.0 : 0.0), tint.SetTarget(down ? 1.0 : 0.0);
+    scale.SetTarget(down ? 1.0 : 0.0);
 }
 
 bool TvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, std::string* error) {
     if (!Prepare(stage.renderer, error)) return false;
+    if (!symbols_ && !(symbols_ = MakeLayers(stage.renderer, error))) return false;
     const double now = stage.now;
     chapters_.Follow();
     if (panel_ && layout_.auxiliary.width > 0.0) {
@@ -34,7 +36,13 @@ bool TvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, 
     shown_.To(visibility_.Shown() ? 1.0 : 0.0, now);
     const double step = last_ ? std::clamp(now - *last_, 0.0, 0.1) : 0.0;
     last_ = now;
-    for (Button& button : buttons_) button.scale.Advance(step), button.tint.Advance(step);
+    for (Button& button : buttons_) button.scale.Advance(step);
+    const std::array<Rect, 5> glasses = Glasses();
+    for (std::size_t i = 0; i < glasses.size(); ++i) {
+        std::optional<C::GlassFlexSettings> settings;
+        if (glasses[i].width > 0.0) settings = C::GlassFlexSettingsOf(C::GlassFlexVariant::Automatic, {glasses[i].width, glasses[i].height});
+        glass_[i].Step(settings, glasses[i], {0.0, 0.0}, now);
+    }
     const Rect knobs[2] = {layout_.thumb, layout_.volumeThumb};
     const bool held[2] = {press_ == Timeline, press_ == Volume};
     for (int i = 0; i < 2; ++i) poses_[i] = knobs[i].width > 0.0 ? knobs_[i].Step(C::TvKnobInput(knobs[i], held[i]), now) : C::SliderKnobPose{};
@@ -42,12 +50,21 @@ bool TvControls::Update(const Stage& stage, std::vector<Render::Layer*>& order, 
     layout_ = scene.layout;
     Place();
     layers_->Update(stage.renderer.Layers(), scene.parts, scene.glasses, stage.body, stage.scale);
+    symbols_->Update(stage.renderer.Layers(), scene.symbols, {}, stage.body, stage.scale);
     order.push_back(&layers_->Root());
+    while (glows_.size() < scene.glows.size()) glows_.push_back(std::make_unique<Material::Glow::GlowTreeLayers>());
+    for (std::size_t i = 0; i < scene.glows.size(); ++i) {
+        glows_[i]->Update(scene.glows[i].values, true, scene.glows[i].frame, scene.glows[i].cornerRadius, stage.scale);
+        order.push_back(&glows_[i]->Root());
+    }
+    order.push_back(&symbols_->Root());
     return true;
 }
 
 void TvControls::Release() {
     chapters_.Release();
+    if (symbols_) symbols_->Release();
+    glows_.clear(), symbols_.reset();
     Style::Release();
 }
 
@@ -98,8 +115,18 @@ void TvControls::Pointer(PointerPhase phase, Point at) {
     else visibility_.PointerMoved(at, now, !media_->Paused());
     pointer_ = at.x;
     targets_.Pointer(phase, at);
+    // The glasses' flex: a press goes to the one it lands on, everything else to them all.
+    const std::array<Rect, 5> glasses = Glasses();
+    for (std::size_t i = 0; i < glasses.size(); ++i) {
+        const Rect& glass = glasses[i];
+        const bool on = at.x >= glass.x && at.x < glass.x + glass.width && at.y >= glass.y && at.y < glass.y + glass.height;
+        if (glass.width > 0.0 && (phase != PointerPhase::Down || (on && visibility_.Shown()))) glass_[i].Pointer(phase, at, glass);
+    }
     // The menu that opened takes the rest of the press.
-    if (phase == PointerPhase::Down && menus_->Open()) targets_.Pointer(PointerPhase::Cancel, at);
+    if (phase == PointerPhase::Down && menus_->Open()) {
+        targets_.Pointer(PointerPhase::Cancel, at);
+        glass_[4].Pointer(PointerPhase::Cancel, at, layout_.auxiliary);
+    }
     Follow(now);
 }
 
@@ -202,7 +229,8 @@ bool TvControls::Moving() const {
     const double now = Now();
     return shown_.Moving(now) || (shown_.Value(now) > 0.5) != visibility_.Shown() || scrubbing_.Moving(now) || panel_ || knobs_[0].NeedsFrame() || knobs_[1].NeedsFrame() ||
            (open_ && !menus_->Open()) || std::ranges::any_of(fills_, [now](const Ramp& fill) { return fill.Moving(now); }) ||
-           std::ranges::any_of(buttons_, [](const Button& button) { return !button.scale.Settled() || !button.tint.Settled(); });
+           std::ranges::any_of(buttons_, [](const Button& button) { return !button.scale.Settled(); }) ||
+           std::ranges::any_of(glass_, [](const C::GlassInteraction& glass) { return glass.NeedsFrame(); });
 }
 
 std::optional<double> TvControls::Wake() const {
@@ -232,7 +260,8 @@ C::TvControlsModel TvControls::Model(double now) const {
     model.top = Top();
     model.sound = media_->HasSound();
     model.volume = media_->Volume(), model.muted = media_->Muted();
-    for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value(), model.pressedTint[i] = std::clamp(buttons_[i].tint.Value(), 0.0, 1.0);
+    for (int i = 0; i < 3; ++i) model.pressedScale[i] = buttons_[i].scale.Value();
+    for (int i = 0; i < 5; ++i) model.flex[i] = glass_[i].Flex(), model.glow[i] = glass_[i].Glow();
     for (std::size_t i = 0; i < fills_.size(); ++i) model.itemFill[i] = fills_[i].Value(now);
     model.chapters = !media_->Chapters().empty();
     model.tracks = !media_->SoundTracks().empty();

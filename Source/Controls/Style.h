@@ -7,8 +7,8 @@
 
 #include <Glassier/Components/ControlParts.h>
 #include <Glassier/Components/LabelMeasure.h>
-#include <Glassier/Platform/WindowHost.h>
-#include <Glassier/Platform/WindowRenderer.h>
+#include <Glassier/Window/WindowHost.h>
+#include <Glassier/Window/WindowRenderer.h>
 #include <Glassier/Runtime/Input.h>
 
 #include <filesystem>

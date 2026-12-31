@@ -736,7 +736,7 @@ int Player::Run(App::WindowOptions options, App::WindowContent content, std::str
     options.program = "Lumen";
     options.body = Body();
     options.pictureContent = true;
-    options.stage = stage_, options.backdrop = false;
+    options.follows = stage_;
     options.hosted = [this](Platform::WindowHost* host) { SetHost(host); };
     SetTitleBar(options.toolbar);
     std::atomic<bool> stop{false};

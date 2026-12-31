@@ -1,7 +1,7 @@
 #include "Video/VideoLayer.h"
 
-#include <Glassier/Platform/GpuDevice.h>
-#include <Glassier/Platform/GpuSurface.h>
+#include <Glassier/Render/GpuDevice.h>
+#include <Glassier/Render/GpuSurface.h>
 
 #include <windows.h>
 
