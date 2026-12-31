@@ -87,7 +87,7 @@ The secondary button opens a menu with everything else.
 Get the zip from the [latest release](https://github.com/JeanxPereira/Lumen/releases/latest), extract all of it and open `Lumen.exe`. It is made
 and tested on 64-bit Windows 11, with a graphics card that has Vulkan. Windows may say that it does not know the program, because it is not signed: **More info**, then **Run anyway**.
 
-The first time, Lumen asks to download the fonts and symbols it draws with, from Apple's own server to your computer (48 MB). None of them come with
+The first time, Lumen asks to download the fonts and symbols it draws with, from Apple's own server to your computer (46 MB). None of them come with
 Lumen. They are Apple's, and macOS's license allows their use on Apple's computers.
 
 ## Build
